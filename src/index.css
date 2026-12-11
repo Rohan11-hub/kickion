@@ -1,0 +1,1244 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --kp-cell: 4px;
+  }
+
+  html,
+  body {
+    @apply bg-ink-950 text-zinc-200;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-weight: 800;
+  }
+
+  body {
+    background-image:
+      radial-gradient(1100px 520px at 50% -10%, rgba(47, 208, 106, 0.12), transparent 70%),
+      radial-gradient(700px 400px at 90% 10%, rgba(246, 196, 69, 0.05), transparent 70%);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    @apply bg-turf-500/40 text-white;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-bold tracking-tight text-white;
+  }
+
+  :focus-visible {
+    outline: 2px solid #4fe07f;
+    outline-offset: 2px;
+  }
+
+  input,
+  button,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+@layer components {
+  .shell {
+    @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+  }
+
+  .panel {
+    @apply rounded-lg border border-ink-600/80 bg-ink-850/80 backdrop-blur-sm;
+  }
+
+  .pixel-frame {
+    position: relative;
+    box-shadow:
+      0 0 0 1px theme('colors.ink.600'),
+      0 6px 0 0 rgba(0, 0, 0, 0.5);
+  }
+
+  /* Pixel corners: clip the four corners by 4px for an arcade frame feel. */
+  .clip-pixel {
+    clip-path: polygon(
+      0 6px, 6px 0,
+      calc(100% - 6px) 0, 100% 6px,
+      100% calc(100% - 6px), calc(100% - 6px) 100%,
+      6px 100%, 0 calc(100% - 6px)
+    );
+  }
+
+  .label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.2em] text-zinc-400;
+  }
+
+  .link-underline {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-size: 0% 1px;
+    background-repeat: no-repeat;
+    background-position: 0 100%;
+    transition: background-size 0.2s ease;
+  }
+  .link-underline:hover {
+    background-size: 100% 1px;
+  }
+
+  .dotgrid {
+    background-image: radial-gradient(rgba(122, 240, 164, 0.18) 1px, transparent 1px);
+    background-size: 8px 8px;
+  }
+
+  .scanlines::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0 2px,
+      rgba(0, 0, 0, 0.14) 2px 4px
+    );
+    opacity: 0.5;
+  }
+
+  .pixelated {
+    image-rendering: pixelated;
+    shape-rendering: crispEdges;
+  }
+}
+
+/* ------------------------- sprite animations ------------------------- */
+
+@keyframes body-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-1px);
+  }
+  60% {
+    transform: translateY(0.5px);
+  }
+}
+
+@keyframes leg-lift-a {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  20% {
+    transform: translateY(-2px) rotate(-16deg);
+  }
+  40% {
+    transform: translateY(0) rotate(0deg);
+  }
+  70% {
+    transform: translateY(0) rotate(0deg);
+  }
+  85% {
+    transform: translateY(-1px) rotate(10deg);
+  }
+}
+
+@keyframes leg-lift-b {
+  0%,
+  20% {
+    transform: translateY(0) rotate(0deg);
+  }
+  40% {
+    transform: translateY(-2px) rotate(-15deg);
+  }
+  60% {
+    transform: translateY(0) rotate(0deg);
+  }
+  85% {
+    transform: translateY(-1px) rotate(12deg);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+}
+
+@keyframes ball-path {
+  0% {
+    left: 64%;
+    top: 79%;
+  }
+  12% {
+    left: 69%;
+    top: 66%;
+  }
+  25% {
+    left: 64%;
+    top: 54%;
+  }
+  38% {
+    left: 56%;
+    top: 34%;
+  }
+  50% {
+    left: 47%;
+    top: 4%;
+  }
+  62% {
+    left: 38%;
+    top: 34%;
+  }
+  75% {
+    left: 33%;
+    top: 54%;
+  }
+  87% {
+    left: 30%;
+    top: 66%;
+  }
+  100% {
+    left: 26%;
+    top: 79%;
+  }
+}
+
+.kp-ball-layer {
+  position: absolute;
+  width: 15%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  animation: ball-path 1.5s ease-in-out infinite;
+  filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.35));
+}
+
+@keyframes ball-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.kp-body {
+  animation: body-bob 1.5s steps(3, end) infinite;
+  transform-origin: center bottom;
+}
+
+.kp-leg-a {
+  animation: leg-lift-a 1.5s ease-in-out infinite;
+  transform-origin: 50% 0%;
+}
+
+.kp-leg-b {
+  animation: leg-lift-b 1.5s ease-in-out infinite;
+  transform-origin: 50% 0%;
+}
+
+.kp-ball {
+  animation: ball-cycle 1.5s ease-in-out infinite;
+}
+
+.kp-ball-spin {
+  animation: ball-spin 3s linear infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-body,
+  .kp-leg-a,
+  .kp-leg-b,
+  .kp-ball,
+  .kp-ball-spin {
+    animation: none;
+  }
+  .kp-ball-layer {
+    animation: none;
+    left: 64%;
+    top: 79%;
+  }
+}
+
+/* --------------------------- page + shop ---------------------------- */
+
+@keyframes goal-burst {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+.goal-burst {
+  animation: goal-burst 1.4s ease-out forwards;
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translateY(-10vh) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(110vh) rotate(540deg);
+    opacity: 0;
+  }
+}
+
+.confetti-piece {
+  position: absolute;
+  width: 6px;
+  height: 10px;
+  top: 0;
+  animation: confetti-fall linear forwards;
+}
+
+@keyframes shot-ball {
+  0% {
+    left: 5%;
+    bottom: 6px;
+    transform: scale(1);
+    opacity: 1;
+  }
+  25% {
+    left: 26%;
+    bottom: 74px;
+    transform: scale(0.9);
+    opacity: 1;
+  }
+  55% {
+    left: 48%;
+    bottom: 104px;
+    transform: scale(0.75);
+    opacity: 1;
+  }
+  85% {
+    left: 68%;
+    bottom: 62px;
+    transform: scale(0.55);
+    opacity: 1;
+  }
+  100% {
+    left: 72%;
+    bottom: 48px;
+    transform: scale(0.45);
+    opacity: 0.9;
+  }
+}
+
+@keyframes goal-stamp {
+  0% {
+    transform: scale(0.6) rotate(-8deg);
+    opacity: 0;
+  }
+  35% {
+    transform: scale(1.08) rotate(2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes goal-flash {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.35;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.shot-ball {
+  position: absolute;
+  animation: shot-ball 1.15s cubic-bezier(0.35, 0.05, 0.5, 1) 0.2s both;
+}
+
+.goal-stamp {
+  animation: goal-stamp 0.55s cubic-bezier(0.2, 1.3, 0.4, 1) 1.05s both;
+}
+
+.goal-flash {
+  animation: goal-flash 1.6s ease-out 1.05s forwards;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shot-ball,
+  .goal-stamp,
+  .goal-flash {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+@keyframes bar-fill {
+  from {
+    width: 0%;
+  }
+}
+
+.bar-fill {
+  animation: bar-fill 0.6s ease-out both;
+}
+
+/* ---------------------- in-game goal animation ----------------------- */
+
+.ga-inline {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  background: rgba(3, 7, 5, 0.7);
+  backdrop-filter: blur(2px);
+  animation: ga-fade 0.16s ease-out both;
+  overflow: hidden;
+}
+
+.ga-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(3, 7, 5, 0.84);
+  backdrop-filter: blur(3px);
+  animation: ga-fade 0.16s ease-out both;
+}
+
+@keyframes ga-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ga-stage {
+  position: relative;
+  width: 100%;
+  max-width: 46rem;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 2px solid #26332c;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #07130d 0%, #0c2618 40%, #10442a 46%, #0c3220 100%);
+  box-shadow: 0 14px 0 rgba(0, 0, 0, 0.35), 0 0 0 1px #000;
+}
+
+.ga-crowd {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 30%;
+  background-color: #2a1d14;
+  background-image:
+    radial-gradient(rgba(246, 196, 69, 0.35) 1px, transparent 1px),
+    radial-gradient(rgba(79, 224, 127, 0.25) 1px, transparent 1px);
+  background-size: 9px 9px, 13px 11px;
+  background-position: 0 0, 4px 5px;
+  border-bottom: 3px solid #101a14;
+}
+
+.ga-light {
+  position: absolute;
+  top: 0;
+  width: 34%;
+  height: 62%;
+  background: linear-gradient(180deg, rgba(234, 255, 241, 0.22), transparent 75%);
+  clip-path: polygon(38% 0, 62% 0, 100% 100%, 0 100%);
+  opacity: 0.7;
+}
+
+.ga-light--left {
+  left: 2%;
+}
+
+.ga-light--right {
+  right: 2%;
+}
+
+.ga-boards {
+  position: absolute;
+  top: 29%;
+  left: 0;
+  right: 0;
+  height: 7%;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  background: #0c1512;
+  border-top: 1px solid #1c2b23;
+  border-bottom: 1px solid #1c2b23;
+  color: #4fe07f;
+  font-size: 0.42rem;
+  letter-spacing: 0.22em;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.ga-boards span:nth-child(2) {
+  color: #f6c445;
+}
+
+.ga-boards span:nth-child(3) {
+  color: #7ac7f0;
+}
+
+.ga-pitch {
+  position: absolute;
+  inset: 36% 0 0 0;
+  background: repeating-linear-gradient(
+    180deg,
+    #145432 0 8%,
+    #0f4728 8% 16%
+  );
+  border-top: 2px solid rgba(232, 244, 236, 0.35);
+}
+
+.ga-pitch::after {
+  content: '';
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 8%;
+  height: 46%;
+  border: 1px solid rgba(232, 244, 236, 0.25);
+  border-radius: 2px;
+}
+
+.ga-goal {
+  position: absolute;
+  right: 5%;
+  bottom: 19%;
+  width: 27%;
+  height: 34%;
+  border: 3px solid #eef7f0;
+  border-bottom: none;
+  z-index: 2;
+}
+
+.ga-post--top {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: #eef7f0;
+}
+
+.ga-post--back {
+  position: absolute;
+  right: 8%;
+  top: 12%;
+  bottom: 0;
+  width: 68%;
+  border: 2px solid rgba(238, 247, 240, 0.4);
+  border-left: none;
+}
+
+.ga-net {
+  position: absolute;
+  inset: 0;
+  background-image:
+    repeating-linear-gradient(90deg, rgba(238, 247, 240, 0.34) 0 1px, transparent 1px 9px),
+    repeating-linear-gradient(0deg, rgba(238, 247, 240, 0.34) 0 1px, transparent 1px 9px);
+  transform-origin: right center;
+  animation: ga-net-pulse 0.6s ease-out var(--ga-net-delay, 1s) both;
+}
+
+@keyframes ga-net-pulse {
+  0% {
+    transform: scaleX(1) skewY(0deg);
+  }
+  25% {
+    transform: scaleX(1.12) skewY(-3deg);
+  }
+  55% {
+    transform: scaleX(0.96) skewY(2deg);
+  }
+  100% {
+    transform: scaleX(1) skewY(0deg);
+  }
+}
+
+.ga-striker {
+  position: absolute;
+  left: 24%;
+  bottom: 14%;
+  width: 9%;
+  aspect-ratio: 32 / 44;
+  transform-origin: center bottom;
+  z-index: 3;
+  filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.35));
+}
+
+.ga-keeper {
+  position: absolute;
+  right: 12%;
+  bottom: 18%;
+  width: 7%;
+  aspect-ratio: 32 / 44;
+  transform-origin: center bottom;
+  z-index: 3;
+  filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.35));
+}
+
+.ga-ball {
+  position: absolute;
+  width: 4.4%;
+  aspect-ratio: 1;
+  left: 16%;
+  bottom: 13%;
+  z-index: 4;
+  filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.4));
+  animation-fill-mode: both;
+}
+
+.ga-flash {
+  position: absolute;
+  inset: 0;
+  background: var(--ga-color, #4fe07f);
+  opacity: 0;
+  animation: ga-flash 0.7s ease-out var(--ga-net-delay, 1s) both;
+  pointer-events: none;
+}
+
+@keyframes ga-flash {
+  0% {
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.3;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.ga-banner {
+  position: absolute;
+  left: 4%;
+  top: 7%;
+  z-index: 6;
+  animation: ga-banner-in 0.4s cubic-bezier(0.2, 1.4, 0.4, 1) var(--ga-net-delay, 1s) both;
+}
+
+@keyframes ga-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ga-kicker {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.4em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.ga-name {
+  font-size: clamp(1.4rem, 5vw, 2.6rem);
+  font-weight: 800;
+  line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+  color: var(--ga-color, #4fe07f);
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.55);
+}
+
+.ga-meta {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.ga-points {
+  position: absolute;
+  left: 4%;
+  bottom: 9%;
+  z-index: 6;
+  font-size: clamp(1.4rem, 4.6vw, 2.2rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  animation: ga-points-in 0.45s ease-out var(--ga-net-delay, 1s) both;
+}
+
+@keyframes ga-points-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ga-total {
+  position: absolute;
+  right: 4%;
+  top: 7%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.ga-total-label {
+  font-size: 0.52rem;
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.ga-total-value {
+  font-size: clamp(1rem, 3vw, 1.5rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #9cf3ba;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.55);
+}
+
+.ga-spark {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  z-index: 5;
+  opacity: 0;
+  animation: ga-spark 0.9s ease-out both;
+}
+
+@keyframes ga-spark {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(0.4);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-38px) scale(1);
+  }
+}
+
+/* ---- ball, striker, keeper: one flight per goal type ---- */
+
+.ga-stage[data-goal='tap-in'] .ga-ball {
+  animation: ga-ball-tap 0.8s cubic-bezier(0.4, 0.1, 0.5, 1) both;
+}
+.ga-stage[data-goal='tap-in'] .ga-striker {
+  animation: ga-strike-poke 0.6s ease-out both;
+}
+.ga-stage[data-goal='tap-in'] .ga-keeper {
+  animation: ga-keep-dive-low 0.7s ease-in 0.1s both;
+}
+
+@keyframes ga-ball-tap {
+  0% {
+    left: 16%;
+    bottom: 13%;
+    transform: scale(1) rotate(0deg);
+  }
+  30% {
+    left: 34%;
+    bottom: 14%;
+    transform: scale(0.9) rotate(140deg);
+  }
+  100% {
+    left: 82%;
+    bottom: 24%;
+    transform: scale(0.66) rotate(420deg);
+  }
+}
+
+@keyframes ga-strike-poke {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  35% {
+    transform: translateX(6%) rotate(6deg);
+  }
+}
+
+@keyframes ga-keep-dive-low {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  60% {
+    transform: translate(14%, 12%) rotate(52deg);
+  }
+}
+
+.ga-stage[data-goal='chip'] .ga-ball {
+  animation: ga-ball-chip 1.3s cubic-bezier(0.35, 0.4, 0.6, 1) both;
+}
+.ga-stage[data-goal='chip'] .ga-striker {
+  animation: ga-strike-lob 0.7s ease-out both;
+}
+.ga-stage[data-goal='chip'] .ga-keeper {
+  animation: ga-keep-dive-low 1s ease-in 0.2s both;
+}
+
+@keyframes ga-ball-chip {
+  0% {
+    left: 16%;
+    bottom: 13%;
+    transform: scale(1) rotate(0deg);
+  }
+  45% {
+    left: 50%;
+    bottom: 76%;
+    transform: scale(0.82) rotate(220deg);
+  }
+  72% {
+    left: 68%;
+    bottom: 62%;
+    transform: scale(0.7) rotate(360deg);
+  }
+  100% {
+    left: 82%;
+    bottom: 32%;
+    transform: scale(0.58) rotate(520deg);
+  }
+}
+
+@keyframes ga-strike-lob {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  40% {
+    transform: rotate(-14deg) translateY(-4%);
+  }
+}
+
+.ga-stage[data-goal='header'] .ga-ball {
+  animation: ga-ball-header 1.1s cubic-bezier(0.2, 0.6, 0.4, 1) both;
+}
+.ga-stage[data-goal='header'] .ga-striker {
+  animation: ga-strike-jump 1.05s cubic-bezier(0.3, 0.7, 0.4, 1) both;
+}
+.ga-stage[data-goal='header'] .ga-keeper {
+  animation: ga-keep-jump 0.9s ease-out 0.25s both;
+}
+
+@keyframes ga-ball-header {
+  0% {
+    left: 46%;
+    bottom: 74%;
+    transform: scale(0.9) rotate(0deg);
+  }
+  45% {
+    left: 60%;
+    bottom: 66%;
+    transform: scale(0.78) rotate(90deg);
+  }
+  100% {
+    left: 82%;
+    bottom: 40%;
+    transform: scale(0.6) rotate(260deg);
+  }
+}
+
+@keyframes ga-strike-jump {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  38% {
+    transform: translate(6%, -46%) scale(1.02) rotate(-8deg);
+  }
+  62% {
+    transform: translate(10%, -44%) scale(1.02) rotate(10deg);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ga-keep-jump {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  45% {
+    transform: translate(-18%, -22%) rotate(-34deg);
+  }
+}
+
+.ga-stage[data-goal='volley'] .ga-ball {
+  animation: ga-ball-volley 1.1s cubic-bezier(0.5, 0, 0.4, 1) both;
+}
+.ga-stage[data-goal='volley'] .ga-striker {
+  animation: ga-strike-volley 1s ease-out both;
+}
+.ga-stage[data-goal='volley'] .ga-keeper {
+  animation: ga-keep-freeze 1s ease-out both;
+}
+
+@keyframes ga-ball-volley {
+  0% {
+    left: 30%;
+    bottom: 82%;
+    transform: scale(0.7) rotate(0deg);
+  }
+  32% {
+    left: 36%;
+    bottom: 34%;
+    transform: scale(0.95) rotate(120deg);
+  }
+  100% {
+    left: 82%;
+    bottom: 44%;
+    transform: scale(0.62) rotate(430deg);
+  }
+}
+
+@keyframes ga-strike-volley {
+  0% {
+    transform: rotate(0deg) translateY(0);
+  }
+  35% {
+    transform: rotate(-22deg) translateX(4%);
+  }
+  60% {
+    transform: rotate(14deg) translateX(8%);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes ga-keep-freeze {
+  0% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-8%);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+.ga-stage[data-goal='screamer'] .ga-ball {
+  animation: ga-ball-screamer 0.85s cubic-bezier(0.15, 0.7, 0.3, 1) both;
+}
+.ga-stage[data-goal='screamer'] .ga-striker {
+  animation: ga-strike-power 0.7s ease-out both;
+}
+.ga-stage[data-goal='screamer'] .ga-keeper {
+  animation: ga-keep-late 0.6s ease-in 0.35s both;
+}
+.ga-stage[data-goal='screamer'] .ga-pitch {
+  animation: ga-shake 0.35s linear var(--ga-net-delay, 0.9s) both;
+}
+.ga-stage[data-goal='screamer'] .ga-speedlines {
+  opacity: 1;
+}
+
+@keyframes ga-ball-screamer {
+  0% {
+    left: 8%;
+    bottom: 30%;
+    transform: scale(0.9) rotate(0deg);
+  }
+  100% {
+    left: 83%;
+    bottom: 52%;
+    transform: scale(0.5) rotate(720deg);
+  }
+}
+
+@keyframes ga-strike-power {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(18deg) translateX(-4%);
+  }
+  45% {
+    transform: rotate(-16deg) translateX(6%);
+  }
+}
+
+@keyframes ga-keep-late {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  70% {
+    transform: translate(10%, -30%) rotate(44deg);
+  }
+}
+
+@keyframes ga-shake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  20% {
+    transform: translate(-3px, 2px);
+  }
+  40% {
+    transform: translate(3px, -2px);
+  }
+  60% {
+    transform: translate(-2px, -1px);
+  }
+  80% {
+    transform: translate(2px, 2px);
+  }
+}
+
+.ga-stage[data-goal='curved'] .ga-ball {
+  animation: ga-ball-curved 1.35s cubic-bezier(0.3, 0.5, 0.4, 1) both;
+}
+.ga-stage[data-goal='curved'] .ga-striker {
+  animation: ga-strike-curl 0.8s ease-out both;
+}
+.ga-stage[data-goal='curved'] .ga-keeper {
+  animation: ga-keep-wrong-way 1.1s ease-in 0.2s both;
+}
+
+@keyframes ga-ball-curved {
+  0% {
+    left: 16%;
+    bottom: 13%;
+    transform: scale(1) rotate(0deg);
+  }
+  30% {
+    left: 46%;
+    bottom: 62%;
+    transform: scale(0.8) rotate(180deg);
+  }
+  55% {
+    left: 62%;
+    bottom: 74%;
+    transform: scale(0.72) rotate(300deg);
+  }
+  78% {
+    left: 76%;
+    bottom: 52%;
+    transform: scale(0.62) rotate(430deg);
+  }
+  100% {
+    left: 84%;
+    bottom: 34%;
+    transform: scale(0.55) rotate(560deg);
+  }
+}
+
+@keyframes ga-strike-curl {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  45% {
+    transform: rotate(-20deg) translateX(5%);
+  }
+}
+
+@keyframes ga-keep-wrong-way {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  55% {
+    transform: translate(-16%, 14%) rotate(-52deg);
+  }
+}
+
+.ga-stage[data-goal='bicycle'] .ga-ball {
+  animation: ga-ball-bicycle 1.4s cubic-bezier(0.4, 0.2, 0.3, 1) both;
+}
+.ga-stage[data-goal='bicycle'] .ga-striker {
+  animation: ga-strike-bicycle 1.3s cubic-bezier(0.4, 0.3, 0.3, 1) both;
+}
+.ga-stage[data-goal='bicycle'] .ga-keeper {
+  animation: ga-keep-freeze 1.2s ease-out both;
+}
+.ga-stage[data-goal='bicycle'] .ga-flash {
+  animation-duration: 1s;
+}
+
+@keyframes ga-ball-bicycle {
+  0% {
+    left: 62%;
+    bottom: 66%;
+    transform: scale(0.9) rotate(0deg);
+  }
+  22% {
+    left: 72%;
+    bottom: 90%;
+    transform: scale(0.86) rotate(120deg);
+  }
+  48% {
+    left: 80%;
+    bottom: 74%;
+    transform: scale(0.76) rotate(280deg);
+  }
+  75% {
+    left: 84%;
+    bottom: 52%;
+    transform: scale(0.64) rotate(430deg);
+  }
+  100% {
+    left: 84%;
+    bottom: 30%;
+    transform: scale(0.55) rotate(600deg);
+  }
+}
+
+@keyframes ga-strike-bicycle {
+  0% {
+    transform: translateY(0) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-30%) rotate(-90deg);
+  }
+  50% {
+    transform: translate(-6%, -52%) rotate(-220deg);
+  }
+  72% {
+    transform: translate(-2%, -20%) rotate(-330deg);
+  }
+  100% {
+    transform: translateY(0) rotate(-360deg);
+  }
+}
+
+.ga-speedlines {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.ga-speedlines span {
+  position: absolute;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.75));
+  animation: ga-streak 0.55s linear both;
+}
+
+.ga-speedlines span:nth-child(1) {
+  left: 12%;
+  bottom: 46%;
+  width: 60%;
+}
+
+.ga-speedlines span:nth-child(2) {
+  left: 8%;
+  bottom: 38%;
+  width: 54%;
+  animation-delay: 0.08s;
+}
+
+.ga-speedlines span:nth-child(3) {
+  left: 16%;
+  bottom: 56%;
+  width: 50%;
+  animation-delay: 0.14s;
+}
+
+@keyframes ga-streak {
+  from {
+    opacity: 0;
+    transform: translateX(-20%);
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(70%);
+  }
+}
+
+/* ---------------------- 3-2-1 ball on the finger --------------------- */
+
+.bs3-ball {
+  position: absolute;
+  left: 58%;
+  top: 10.5%;
+  width: 21%;
+  aspect-ratio: 1;
+  transform-origin: 50% 50%;
+  animation: bs3-spin 1.4s linear infinite;
+  filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.35));
+}
+
+@keyframes bs3-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs3-ball {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ga-stage * {
+    animation-duration: 0.01s !important;
+    animation-delay: 0s !important;
+  }
+  .ga-ball {
+    left: 82%;
+    bottom: 34%;
+  }
+  .ga-net,
+  .ga-banner,
+  .ga-points {
+    opacity: 1 !important;
+  }
+}
