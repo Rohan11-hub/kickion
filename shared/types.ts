@@ -86,6 +86,7 @@ export interface PairClubView {
   short: string;
   country: string;
   color: string;
+  crest: string;
 }
 
 export interface PairRoundView {

@@ -114,6 +114,7 @@ export const pairClubView = (club: PairClub) => ({
   short: club.short,
   country: club.country,
   color: club.color,
+  crest: club.crest,
 });
 
 /* ------------------------------------------------------------------ */

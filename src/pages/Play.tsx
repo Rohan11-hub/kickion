@@ -350,7 +350,7 @@ export default function Play() {
             <Panel className="relative overflow-hidden p-5 sm:p-7">
               <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-turf-500/70 to-transparent" />
               <p className="label mb-3">{question?.category}</p>
-              <h1 className="text-xl leading-snug text-white sm:text-2xl">{question?.prompt}</h1>
+              <h1 className="font-mono text-xl leading-snug text-white sm:text-2xl">{question?.prompt}</h1>
               <p className="mt-2 text-[11px] text-zinc-500">
                 {question?.answerCount} accepted answers in this question’s key. Rarity decides your goal.
               </p>

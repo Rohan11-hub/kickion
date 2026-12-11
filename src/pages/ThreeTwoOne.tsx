@@ -34,10 +34,12 @@ const ROUND_MS = SECONDS * 1000;
 function ClubCard({ club }: { club: PairClubView }) {
   return (
     <div className="flex flex-1 items-center gap-3 rounded border border-ink-600 bg-ink-900/80 px-3 py-3">
-      <span
-        className="h-9 w-1.5 shrink-0 rounded-sm"
-        style={{ backgroundColor: club.color }}
+      <img
+        src={club.crest}
+        alt=""
         aria-hidden="true"
+        className="h-10 w-10 shrink-0 object-contain"
+        loading="lazy"
       />
       <span className="min-w-0">
         <span className="block truncate text-sm font-bold text-white sm:text-base">{club.name}</span>
@@ -342,7 +344,7 @@ export default function ThreeTwoOne() {
                 {round && <ClubCard club={round.clubB} />}
               </div>
 
-              <p className="mt-5 text-base leading-snug text-white sm:text-lg">
+              <p className="mt-5 font-mono text-base leading-snug text-white sm:text-lg">
                 Name a player who played for both clubs.
               </p>
               <p className="mt-1 text-[11px] text-zinc-500">

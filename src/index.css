@@ -11,7 +11,7 @@
   html,
   body {
     @apply bg-ink-950 text-zinc-200;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -21,7 +21,7 @@
   h4,
   h5,
   h6 {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     font-weight: 800;
   }
 
@@ -415,10 +415,41 @@
   align-items: center;
   justify-content: center;
   padding: 0.5rem;
-  background: rgba(3, 7, 5, 0.7);
-  backdrop-filter: blur(2px);
-  animation: ga-fade 0.16s ease-out both;
+  background: radial-gradient(120% 90% at 50% 100%, rgba(3, 7, 5, 0.88), rgba(3, 7, 5, 0.55));
+  backdrop-filter: blur(6px) saturate(1.1);
+  animation: ga-inline-in 0.28s cubic-bezier(0.22, 1.2, 0.36, 1) both;
   overflow: hidden;
+}
+
+@keyframes ga-inline-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ga-inline .ga-stage {
+  box-shadow:
+    0 0 0 1px rgba(79, 224, 127, 0.25),
+    0 18px 40px rgba(0, 0, 0, 0.6),
+    0 0 40px rgba(79, 224, 127, 0.18);
+  transform-origin: center center;
+  animation: ga-stage-in 0.32s cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+@keyframes ga-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .ga-overlay {
@@ -452,7 +483,11 @@
   border: 2px solid #26332c;
   border-radius: 6px;
   background: linear-gradient(180deg, #07130d 0%, #0c2618 40%, #10442a 46%, #0c3220 100%);
-  box-shadow: 0 14px 0 rgba(0, 0, 0, 0.35), 0 0 0 1px #000;
+  box-shadow:
+    0 14px 0 rgba(0, 0, 0, 0.35),
+    0 0 0 1px #000,
+    0 24px 48px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .ga-crowd {
@@ -537,40 +572,63 @@
 
 .ga-goal {
   position: absolute;
-  right: 5%;
-  bottom: 19%;
-  width: 27%;
-  height: 34%;
-  border: 3px solid #eef7f0;
+  right: 4%;
+  bottom: 16%;
+  width: 32%;
+  height: 40%;
+  border: 4px solid #f7f8f4;
   border-bottom: none;
+  border-radius: 2px 2px 0 0;
   z-index: 2;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02));
+  box-shadow:
+    0 0 0 2px rgba(0, 0, 0, 0.55),
+    0 18px 0 rgba(0, 0, 0, 0.35),
+    0 0 24px rgba(255, 255, 255, 0.12);
+}
+
+.ga-goal::after {
+  content: '';
+  position: absolute;
+  left: -6%;
+  right: -6%;
+  bottom: -6px;
+  height: 6px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.15));
+  border-radius: 2px;
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.45);
 }
 
 .ga-post--top {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 3px;
-  background: #eef7f0;
+  height: 4px;
+  background: linear-gradient(180deg, #ffffff, #dfe7e2);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+  z-index: 3;
 }
 
 .ga-post--back {
   position: absolute;
-  right: 8%;
-  top: 12%;
+  right: 4px;
+  top: 8%;
   bottom: 0;
-  width: 68%;
-  border: 2px solid rgba(238, 247, 240, 0.4);
+  width: 72%;
+  border: 2px solid rgba(238, 247, 240, 0.35);
   border-left: none;
+  border-radius: 0 2px 0 0;
 }
 
 .ga-net {
   position: absolute;
-  inset: 0;
+  inset: 4px 4px 0 4px;
   background-image:
-    repeating-linear-gradient(90deg, rgba(238, 247, 240, 0.34) 0 1px, transparent 1px 9px),
-    repeating-linear-gradient(0deg, rgba(238, 247, 240, 0.34) 0 1px, transparent 1px 9px);
+    repeating-linear-gradient(90deg, rgba(238, 247, 240, 0.42) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(0deg, rgba(238, 247, 240, 0.42) 0 1px, transparent 1px 7px);
+  background-color: rgba(238, 247, 240, 0.06);
   transform-origin: right center;
   animation: ga-net-pulse 0.6s ease-out var(--ga-net-delay, 1s) both;
+  box-shadow: inset 0 0 0 1px rgba(238, 247, 240, 0.18);
 }
 
 @keyframes ga-net-pulse {
@@ -596,7 +654,7 @@
   aspect-ratio: 32 / 44;
   transform-origin: center bottom;
   z-index: 3;
-  filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.35));
+  filter: drop-shadow(0 6px 4px rgba(0, 0, 0, 0.45));
 }
 
 .ga-keeper {
@@ -607,7 +665,7 @@
   aspect-ratio: 32 / 44;
   transform-origin: center bottom;
   z-index: 3;
-  filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.35));
+  filter: drop-shadow(0 6px 4px rgba(0, 0, 0, 0.45));
 }
 
 .ga-ball {
@@ -617,7 +675,7 @@
   left: 16%;
   bottom: 13%;
   z-index: 4;
-  filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.4));
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.55));
   animation-fill-mode: both;
 }
 
