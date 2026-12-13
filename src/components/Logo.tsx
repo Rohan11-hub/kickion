@@ -19,14 +19,14 @@ export default function Logo({ size = 'md', asLink = true }: { size?: 'sm' | 'md
         <rect x="3" y="6" width="1" height="4" fill="#0b100e" opacity="0.25" />
       </svg>
       <span className={`${text} font-extrabold leading-none tracking-tight text-white`}>
-        KICK<span className="text-turf-400">I</span>ON
+        KI<span className="text-turf-400">X</span>
       </span>
     </span>
   );
 
   if (!asLink) return mark;
   return (
-    <Link to="/" aria-label="KICKION home" className="transition-opacity hover:opacity-90">
+    <Link to="/" aria-label="KIX home" className="transition-opacity hover:opacity-90">
       {mark}
     </Link>
   );

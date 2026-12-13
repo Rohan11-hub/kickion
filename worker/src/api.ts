@@ -15,6 +15,13 @@ import {
   validateRounds,
   type ClubCountryRound,
 } from '../../server/content/pairs/index';
+import { matchAnswer } from '../../server/content/answer-match';
+import {
+  careerPlayerById,
+  pickCareerPlayers,
+  validateCareer,
+  type CareerPlayer,
+} from '../../server/content/career/index';
 import {
   DEFAULT_PLAYER_ID,
   PLAYERS,
@@ -36,6 +43,9 @@ import type {
   RunRoundView,
   RunStartResponse,
   VerificationResult,
+  CareerRoundView,
+  CareerStartResponse,
+  CareerGuessResponse,
 } from '../../shared/types';
 
 const bankProblems = validateBank(QUESTION_BANK);
@@ -46,6 +56,11 @@ if (bankProblems.length) {
 const roundProblems = validateRounds();
 if (roundProblems.length) {
   throw new Error(`3-2-1 problems:\n${roundProblems.join('\n')}`);
+}
+
+const careerProblems = validateCareer();
+if (careerProblems.length) {
+  throw new Error(`Career Path problems:\n${careerProblems.join('\n')}`);
 }
 
 /* ----------------------------- helpers ----------------------------- */
@@ -814,6 +829,142 @@ if (segments.length === 3 && segments[0] === '321' && (segments[2] === 'answer' 
   };
   return json(payload);
 }
+
+  /* -------------------------------- Career Path ----------------------- */
+
+  const CAREER_ROUNDS = 7;
+  const CAREER_SECONDS = 20;
+
+  function careerRoundView(player: CareerPlayer, index: number): CareerRoundView {
+    return {
+      index,
+      roundId: player.id,
+      clubs: player.clubs.map((c) => ({ name: c.name, from: c.from, to: c.to, loan: c.loan })),
+      answerCount: 0,
+    };
+  }
+
+  if (path === '/career/start' && method === 'POST') {
+    if (!user) return fail('You must be signed in.', 401);
+    const used = new Set<string>();
+    const picked = pickCareerPlayers(CAREER_ROUNDS, used);
+    const ids = picked.map((p) => p.id);
+    const gameId = crypto.randomUUID();
+    const now = Date.now();
+    await db.batch([
+      db.prepare(`UPDATE games SET status = 'abandoned' WHERE user_id = ? AND status = 'active'`).bind(user.id),
+      db.prepare(`INSERT INTO games (id, user_id, question_ids, answers, score, status, started_at) VALUES (?, ?, ?, '[]', 0, 'active', ?)`).bind(gameId, user.id, JSON.stringify(ids), now),
+    ]);
+    const payload: CareerStartResponse = {
+      gameId,
+      round: careerRoundView(picked[0], 0),
+      seconds: CAREER_SECONDS,
+      pointsBalance: user.points,
+      totalRounds: CAREER_ROUNDS,
+      streak: 0,
+      score: 0,
+    };
+    return json(payload);
+  }
+
+  if (segments.length === 3 && segments[0] === 'career' && (segments[2] === 'guess') && method === 'POST') {
+    if (!user) return fail('You must be signed in.', 401);
+    const game = await db.prepare('SELECT * FROM games WHERE id = ? AND user_id = ?').bind(segments[1], user.id).first<GameRow>();
+    if (!game) return fail('Game not found.', 404);
+    if (game.status !== 'active') return fail('This game is already finished.', 409);
+    const parsed = z.object({ roundId: z.string().min(1), answer: z.string().trim().min(1).max(80), secondsLeft: z.number().min(0).max(CAREER_SECONDS).optional() }).safeParse(await body(request));
+    if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? 'Check your answer.', 400);
+    const ids: string[] = JSON.parse(game.question_ids);
+    const answered = parseAnswers(game.answers);
+    if (answered.length >= CAREER_ROUNDS) return fail('This game is already finished.', 409);
+    const currentId = ids[answered.length];
+    if (parsed.data.roundId !== currentId) return fail('That round is not active. Reload the page.', 409);
+    const player = careerPlayerById(currentId);
+    if (!player) return fail('Player data is missing.', 500);
+    const q = { id: `career:${player.id}`, category: 'career', prompt: 'career', answers: [{ value: player.name, rarity: 3, aliases: player.aliases }] };
+    const match = matchAnswer(q as any, parsed.data.answer);
+    if (match.status !== 'correct') {
+      return json({ accepted: false, verdict: 'incorrect', message: 'Not quite. Try again.', score: game.score, runOver: false, hintsLeft: 2 } as CareerGuessResponse);
+    }
+    const secondsLeft = Math.round(parsed.data.secondsLeft ?? 0);
+    const roundScore = Math.max(0, Math.min(CAREER_SECONDS, secondsLeft)) * 50;
+    const goalEntry: AnsweredGoal = { questionId: `career:${player.id}`, questionPrompt: 'Career Path', answer: player.name, goalId: 'tap-in', goalName: 'Career Path', points: roundScore, tier: 3, rarityLabel: 'Career' };
+    const goals = [...answered, goalEntry];
+    const score = goals.reduce((s, g) => s + g.points, 0);
+    const complete = goals.length === CAREER_ROUNDS;
+    const now = Date.now();
+    if (complete) {
+      const [, credit] = await db.batch([
+        db.prepare(`UPDATE games SET answers = ?, score = ?, status = 'completed', completed_at = ? WHERE id = ? AND status = 'active'`).bind(JSON.stringify(goals), score, now, game.id),
+        db.prepare(`UPDATE users SET points = points + ? WHERE id = ? AND EXISTS (SELECT 1 FROM games WHERE id = ? AND status = 'completed' AND completed_at = ?)`).bind(score, user.id, game.id, now),
+      ]);
+      if (credit.meta.changes === 0) return fail('This game is already finished.', 409);
+    } else {
+      const updated = await db.prepare(`UPDATE games SET answers = ?, score = ? WHERE id = ? AND status = 'active'`).bind(JSON.stringify(goals), score, game.id).run();
+      if (updated.meta.changes === 0) return fail('This game is already finished.', 409);
+    }
+    const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
+    const nextPlayer = complete ? null : careerPlayerById(ids[goals.length]);
+    const payload: CareerGuessResponse = {
+      accepted: true,
+      score,
+      roundScore,
+      secondsLeft,
+      nextRound: nextPlayer ? careerRoundView(nextPlayer, goals.length) : undefined,
+      runOver: complete,
+    };
+    if (complete && fresh) {
+      payload.summary = { gameId: game.id, score, goals, completedAt: now, newBalance: fresh.points };
+    }
+    return json(payload);
+  }
+
+  if (segments.length === 3 && segments[0] === 'career' && segments[2] === 'hint' && method === 'POST') {
+    if (!user) return fail('You must be signed in.', 401);
+    const game = await db.prepare('SELECT * FROM games WHERE id = ? AND user_id = ?').bind(segments[1], user.id).first<GameRow>();
+    if (!game) return fail('Game not found.', 404);
+    if (game.status !== 'active') return fail('This game is already finished.', 409);
+    const ids: string[] = JSON.parse(game.question_ids);
+    const answered = parseAnswers(game.answers);
+    if (answered.length >= CAREER_ROUNDS) return fail('This game is already finished.', 409);
+    const currentId = ids[answered.length];
+    const p = careerPlayerById(currentId);
+    if (!p) return fail('Player data is missing.', 500);
+    return json({ position: p.position, country: p.country });
+  }
+
+  if (segments.length === 3 && segments[0] === 'career' && segments[2] === 'reveal' && method === 'POST') {
+    if (!user) return fail('You must be signed in.', 401);
+    const game = await db.prepare('SELECT * FROM games WHERE id = ? AND user_id = ?').bind(segments[1], user.id).first<GameRow>();
+    if (!game) return fail('Game not found.', 404);
+    if (game.status !== 'active') return fail('This game is already finished.', 409);
+    const ids: string[] = JSON.parse(game.question_ids);
+    const answered = parseAnswers(game.answers);
+    if (answered.length >= CAREER_ROUNDS) return fail('This game is already finished.', 409);
+    const currentId = ids[answered.length];
+    const player = careerPlayerById(currentId);
+    if (!player) return fail('Player data is missing.', 500);
+    const goalEntry: AnsweredGoal = { questionId: `career:${player.id}`, questionPrompt: 'Career Path', answer: player.name, goalId: 'tap-in', goalName: 'Revealed', points: 0, tier: 3, rarityLabel: 'Revealed', missed: true };
+    const goals = [...answered, goalEntry];
+    const score = goals.reduce((s, g) => s + g.points, 0);
+    const complete = goals.length === CAREER_ROUNDS;
+    const now = Date.now();
+    if (complete) {
+      const [, credit] = await db.batch([
+        db.prepare(`UPDATE games SET answers = ?, score = ?, status = 'completed', completed_at = ? WHERE id = ? AND status = 'active'`).bind(JSON.stringify(goals), score, now, game.id),
+        db.prepare(`UPDATE users SET points = points + ? WHERE id = ? AND EXISTS (SELECT 1 FROM games WHERE id = ? AND status = 'completed' AND completed_at = ?)`).bind(score, user.id, game.id, now),
+      ]);
+      if (credit.meta.changes === 0) return fail('This game is already finished.', 409);
+    } else {
+      const updated = await db.prepare(`UPDATE games SET answers = ?, score = ? WHERE id = ? AND status = 'active'`).bind(JSON.stringify(goals), score, game.id).run();
+      if (updated.meta.changes === 0) return fail('This game is already finished.', 409);
+    }
+    const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
+    const nextPlayer = complete ? null : careerPlayerById(ids[goals.length]);
+    const payload: CareerGuessResponse = { accepted: true, revealed: true, revealedName: player.name, score, roundScore: 0, nextRound: nextPlayer ? careerRoundView(nextPlayer, goals.length) : undefined, runOver: complete };
+    if (complete && fresh) payload.summary = { gameId: game.id, score, goals, completedAt: now, newBalance: fresh.points };
+    return json(payload);
+  }
 
   /* -------------------------------- shop ------------------------------ */
 

@@ -5,6 +5,7 @@ import Footer from './components/Footer';
 import Home from './pages/Home';
 import Play from './pages/Play';
 import ThreeTwoOne from './pages/ThreeTwoOne';
+import CareerPath from './pages/CareerPath';
 import Results from './pages/Results';
 import Shop from './pages/Shop';
 import Leaderboard from './pages/Leaderboard';
@@ -29,6 +30,7 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/play" element={<Play />} />
           <Route path="/321" element={<ThreeTwoOne />} />
+          <Route path="/career" element={<CareerPath />} />
           <Route path="/results" element={<Results />} />
           <Route path="/results/:gameId" element={<Results />} />
           <Route path="/shop" element={<Shop />} />

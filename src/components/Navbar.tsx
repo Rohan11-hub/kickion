@@ -35,6 +35,7 @@ const LINKS = [
   { to: '/', label: 'Home', end: true },
   { to: '/play', label: 'Play' },
   { to: '/321', label: '3-2-1' },
+  { to: '/career', label: 'Career' },
   { to: '/shop', label: 'Shop' },
   { to: '/leaderboard', label: 'Leaderboard' },
   { to: '/profile', label: 'Profile' },

@@ -171,6 +171,48 @@ export interface RunAnswerResponse {
   summary?: GameSummary;
 }
 
+/* ------------------------------ Career Path mode ------------------------------ */
+
+export interface CareerClubView {
+  name: string;
+  from: number;
+  to: number | null;
+  loan?: boolean;
+}
+
+export interface CareerRoundView {
+  index: number;
+  roundId: string;
+  clubs: CareerClubView[];
+  answerCount: number;
+}
+
+export interface CareerStartResponse {
+  gameId: string;
+  round: CareerRoundView;
+  seconds: number;
+  pointsBalance: number;
+  totalRounds: number;
+  streak: number;
+  score: number;
+}
+
+export interface CareerGuessResponse {
+  accepted: boolean;
+  verdict?: 'incorrect' | 'ambiguous' | 'unverifiable';
+  message?: string;
+  verification?: VerificationResult;
+  score: number;
+  roundScore?: number;
+  secondsLeft?: number;
+  nextRound?: CareerRoundView;
+  runOver: boolean;
+  revealed?: boolean;
+  revealedName?: string;
+  summary?: GameSummary;
+  hintsLeft?: number;
+}
+
 export interface RecentGame {
   gameId: string;
   score: number;
