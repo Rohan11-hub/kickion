@@ -157,6 +157,27 @@ export default function ThreeTwoOne() {
         return;
       }
 
+      if (res.nextRound) {
+        // A wrong answer skips this round instead of ending the run.
+        setScore(res.score);
+        setStreak(res.streak);
+        setRejection({
+          status: 'incorrect',
+          message: res.message ?? 'That answer did not count. Skipped to the next round.',
+        });
+        playSound('error');
+        setPhase('rejected');
+        window.setTimeout(() => {
+          setRound(res.nextRound!);
+          setRejection(null);
+          setInput('');
+          setDeadline(Date.now() + ROUND_MS);
+          setLeft(ROUND_MS);
+          setPhase('playing');
+        }, 900);
+        return;
+      }
+
       setRejection({
         status: res.verdict === 'ambiguous' ? 'ambiguous' : res.verdict === 'unverifiable' ? 'unverifiable' : 'incorrect',
         message: res.message ?? 'That answer did not count. Try another player.',
@@ -257,15 +278,15 @@ export default function ThreeTwoOne() {
               </h1>
               <p className="mt-3 text-sm leading-relaxed text-zinc-300">
                 Name a footballer who played for the club and won a senior cap for the country. You
-                have 20 seconds. Each right answer adds to your streak. A wrong answer or a timeout
-                ends the run.
+                have 20 seconds. Seven rounds per run. A wrong answer skips to the next round; a
+                timeout ends the run.
               </p>
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <Button size="lg" onClick={start} disabled={phase === 'loading'}>
                   {phase === 'loading' ? 'Setting up…' : 'Kick off'}
                 </Button>
                 <Link to="/play" className="text-xs font-semibold uppercase tracking-wider text-zinc-400 hover:text-white">
-                  Play the question game
+                  Play KICKION
                 </Link>
               </div>
               {error && <div className="mt-4"><ErrorNote>{error}</ErrorNote></div>}
@@ -515,7 +536,7 @@ export default function ThreeTwoOne() {
               <ul className="space-y-1.5 text-[11px] leading-relaxed text-zinc-400">
                 <li>• 20 seconds per round.</li>
                 <li>• Right answer: +1 streak, new pair.</li>
-                <li>• Wrong answer: run ends.</li>
+                <li>• Wrong answer: round skipped.</li>
                 <li>• Timeout: run ends.</li>
                 <li>• No name twice in one run.</li>
               </ul>

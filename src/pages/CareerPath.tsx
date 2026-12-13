@@ -246,7 +246,7 @@ export default function CareerPath() {
               </p>
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <Button size="lg" onClick={start} disabled={phase === 'loading'}>{phase === 'loading' ? 'Setting up…' : 'Kick off'}</Button>
-                <Link to="/play" className="text-xs font-semibold uppercase tracking-wider text-zinc-400 hover:text-white">Play the question game</Link>
+                <Link to="/play" className="text-xs font-semibold uppercase tracking-wider text-zinc-400 hover:text-white">Play KICKION</Link>
               </div>
               {error && <div className="mt-4"><ErrorNote>{error}</ErrorNote></div>}
             </div>

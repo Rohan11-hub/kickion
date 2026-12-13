@@ -637,6 +637,8 @@ async function afterRun(user: UserRow, game: GameRow, score: number, creditedAt:
   }
 }
 
+const RUN_ROUNDS = 7;
+
 api.post('/321/start', requireUser, (req, res) => {
   const user = req.user!;
   const round = pickRound();
@@ -676,6 +678,7 @@ api.post('/321/:id/answer', requireUser, async (req, res) => {
 
   const roundIds: string[] = JSON.parse(game.question_ids);
   const answered = parseAnswers(game.answers);
+  if (answered.length >= RUN_ROUNDS) return res.status(409).json({ error: 'This run is already over.' });
   const currentId = roundIds[answered.length];
   if (parsed.data.roundId !== currentId) {
     return res.status(409).json({ error: 'That round is not active. Reload the page.' });
@@ -711,21 +714,43 @@ api.post('/321/:id/answer', requireUser, async (req, res) => {
   // A wrong answer ends the run. Ambiguous or unverifiable answers do not: the
   // player can try another name while the clock runs.
   if (verification.status === 'INCORRECT') {
-    const { score, creditedAt } = finishRun(user, game, answered);
-    await afterRun(user, game, score, creditedAt);
-    const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
+    // A wrong answer skips this round instead of ending the run.
+    if (answered.length + 1 >= RUN_ROUNDS) {
+      const { score, creditedAt } = finishRun(user, game, answered);
+      await afterRun(user, game, score, creditedAt);
+      const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
+      const payload: RunAnswerResponse = {
+        accepted: false,
+        verdict: 'incorrect',
+        message: `“${answer}” does not count. The run ends after ${answered.length} correct ${answered.length === 1 ? 'answer' : 'answers'}.`,
+        verification,
+        score,
+        streak: answered.length,
+        runOver: true,
+        summary: gameSummary(
+          { ...game, answers: JSON.stringify(answered), score, status: 'completed', completed_at: Date.now() },
+          fresh,
+        ),
+      };
+      return res.json(payload);
+    }
+    const next = pickRound(roundIds, round);
+    const nextIds = [...roundIds, next.id];
+    db.prepare(`UPDATE games SET answers = ?, score = ?, question_ids = ? WHERE id = ? AND status = 'active'`).run(
+      JSON.stringify(answered),
+      roundsScore(answered),
+      JSON.stringify(nextIds),
+      game.id,
+    );
     const payload: RunAnswerResponse = {
       accepted: false,
       verdict: 'incorrect',
-      message: `“${answer}” does not count. The run ends after ${answered.length} correct ${answered.length === 1 ? 'answer' : 'answers'}.`,
+      message: `“${answer}” does not count. Skipped to the next round.`,
       verification,
-      score,
+      score: roundsScore(answered),
       streak: answered.length,
-      runOver: true,
-      summary: gameSummary(
-        { ...game, answers: JSON.stringify(answered), score, status: 'completed', completed_at: Date.now() },
-        fresh,
-      ),
+      runOver: false,
+      nextRound: roundView(next, answered.length),
     };
     return res.json(payload);
   }
@@ -781,6 +806,24 @@ api.post('/321/:id/answer', requireUser, async (req, res) => {
 
   const goals = [...answered, entry];
   const score = roundsScore(goals);
+  if (goals.length >= RUN_ROUNDS) {
+    const { score: finalScore, creditedAt } = finishRun(user, game, goals);
+    await afterRun(user, game, finalScore, creditedAt);
+    const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
+    const payload: RunAnswerResponse = {
+      accepted: true,
+      verification,
+      goal: entry,
+      score: finalScore,
+      streak: goals.length,
+      runOver: true,
+      summary: gameSummary(
+        { ...game, answers: JSON.stringify(goals), score: finalScore, status: 'completed', completed_at: Date.now() },
+        fresh,
+      ),
+    };
+    return res.json(payload);
+  }
   const next = pickRound(roundIds, round);
   const nextIds = [...roundIds, next.id];
 

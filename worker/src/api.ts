@@ -648,7 +648,9 @@ async function finishRun(
   return { score, credited: credit.meta.changes > 0, completedAt: now };
 }
 
-if (path === '/321/start' && method === 'POST') {
+const RUN_ROUNDS = 7;
+
+  if (path === '/321/start' && method === 'POST') {
   if (!user) return fail('You must be signed in.', 401);
   const round = pickRound();
   const gameId = crypto.randomUUID();
@@ -691,6 +693,7 @@ if (segments.length === 3 && segments[0] === '321' && (segments[2] === 'answer' 
 
   const roundIds: string[] = JSON.parse(game.question_ids);
   const answered = parseAnswers(game.answers);
+  if (answered.length >= RUN_ROUNDS) return fail('This run is already over.', 409);
   const currentId = roundIds[answered.length];
   const roundId = parsed ? parsed.data.roundId : skipBody!.data.roundId;
   if (roundId !== currentId) return fail('That round is not active. Reload the page.', 409);
@@ -740,20 +743,40 @@ if (segments.length === 3 && segments[0] === '321' && (segments[2] === 'answer' 
   await logVerification(db, round.id, answer, verification.status, verification.notes ?? verification.evidence);
 
   if (verification.status === 'INCORRECT') {
-    const { score, completedAt } = await finishRun(db, user, game, answered);
-    const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
+    if (answered.length + 1 >= RUN_ROUNDS) {
+      const { score, completedAt } = await finishRun(db, user, game, answered);
+      const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
+      const payload: RunAnswerResponse = {
+        accepted: false,
+        verdict: 'incorrect',
+        message: `“${answer}” does not count. The run ends after ${answered.length} correct ${answered.length === 1 ? 'answer' : 'answers'}.`,
+        verification,
+        score,
+        streak: answered.length,
+        runOver: true,
+        summary: gameSummary(
+          { ...game, answers: JSON.stringify(answered), score, status: 'completed', completed_at: completedAt },
+          fresh?.points ?? user.points + score,
+        ),
+      };
+      return json(payload);
+    }
+    const next = pickRound(roundIds, round);
+    const nextIds = [...roundIds, next.id];
+    const updated = await db
+      .prepare(`UPDATE games SET answers = ?, score = ?, question_ids = ? WHERE id = ? AND status = 'active'`)
+      .bind(JSON.stringify(answered), roundsScore(answered), JSON.stringify(nextIds), game.id)
+      .run();
+    if (updated.meta.changes === 0) return fail('This run is already over.', 409);
     const payload: RunAnswerResponse = {
       accepted: false,
       verdict: 'incorrect',
-      message: `“${answer}” does not count. The run ends after ${answered.length} correct ${answered.length === 1 ? 'answer' : 'answers'}.`,
+      message: `“${answer}” does not count. Skipped to the next round.`,
       verification,
-      score,
+      score: roundsScore(answered),
       streak: answered.length,
-      runOver: true,
-      summary: gameSummary(
-        { ...game, answers: JSON.stringify(answered), score, status: 'completed', completed_at: completedAt },
-        fresh?.points ?? user.points + score,
-      ),
+      runOver: false,
+      nextRound: roundView(next, answered.length),
     };
     return json(payload);
   }
@@ -809,6 +832,23 @@ if (segments.length === 3 && segments[0] === '321' && (segments[2] === 'answer' 
 
   const goals = [...answered, entry];
   const score = roundsScore(goals);
+  if (goals.length >= RUN_ROUNDS) {
+    const { score: finalScore, completedAt } = await finishRun(db, user, game, goals);
+    const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
+    const payload: RunAnswerResponse = {
+      accepted: true,
+      verification,
+      goal: entry,
+      score: finalScore,
+      streak: goals.length,
+      runOver: true,
+      summary: gameSummary(
+        { ...game, answers: JSON.stringify(goals), score: finalScore, status: 'completed', completed_at: completedAt },
+        fresh?.points ?? user.points + finalScore,
+      ),
+    };
+    return json(payload);
+  }
   const next = pickRound(roundIds, round);
   const nextIds = [...roundIds, next.id];
 
