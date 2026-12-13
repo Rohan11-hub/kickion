@@ -7,23 +7,23 @@ import PixelPlayer from './PixelPlayer';
 /** How long each celebration runs before the next question appears. */
 const DURATION: Record<string, number> = {
   'tap-in': 1700,
-  chip: 2050,
-  header: 1950,
-  volley: 1950,
+  chip: 2350,
+  header: 2100,
+  volley: 2150,
   screamer: 2050,
-  curved: 2150,
-  bicycle: 2350,
+  curved: 2300,
+  bicycle: 2450,
 };
 
 /** When the ball hits the net, in ms. */
 const IMPACT: Record<string, number> = {
   'tap-in': 780,
-  chip: 1250,
-  header: 1050,
-  volley: 1050,
+  chip: 1400,
+  header: 1150,
+  volley: 1180,
   screamer: 850,
   curved: 1350,
-  bicycle: 1400,
+  bicycle: 1450,
 };
 
 function Ball() {
@@ -128,6 +128,33 @@ export default function GoalAnimation({
           <span />
           <span />
         </div>
+        {goal.goalId === 'curved' && (
+          <div className="ga-wall" aria-hidden="true">
+            {[0, 1, 2, 3].map((index) => (
+              <span key={index} className="ga-wall-man">
+                <i className="ga-wall-head" />
+                <i className="ga-wall-body" />
+                <i className="ga-wall-shorts" />
+                <i className="ga-wall-leg" />
+              </span>
+            ))}
+          </div>
+        )}
+        {goal.goalId === 'chip' && (
+          <div className="ga-slider" aria-hidden="true">
+            <i className="ga-slider-body" />
+            <i className="ga-slider-head" />
+            <i className="ga-slider-leg" />
+          </div>
+        )}
+        {goal.goalId === 'volley' && (
+          <div className="ga-dust" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+            <span />
+          </div>
+        )}
         <div className="ga-keeper">
           <PixelPlayer player={keeper} />
         </div>

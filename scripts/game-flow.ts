@@ -59,15 +59,20 @@ async function main() {
     // Walk the key in order so the game sees a spread of rarities and goals.
     const entry = question.answers[(index * 5) % question.answers.length];
 
-    // Unrecognised answers must not count and must not move the game on.
+    // A junk answer must not count and must not move the game on. Without a
+    // live checker it comes back UNVERIFIABLE; with one it may be INCORRECT.
     const junk = await call<AnswerResponse>(`/game/${game.gameId}/answer`, {
       questionId: view.id,
       answer: 'qwerty zzz',
     });
     if (junk.data.accepted) fail(`junk answer accepted for ${view.id}`);
-    if (junk.data.verdict !== 'incorrect') fail(`junk verdict ${junk.data.verdict}`);
+    if (!junk.data.verification || junk.data.verification.status === 'CORRECT') {
+      fail(`junk answer returned no failed check for ${view.id}`);
+    }
+    if (junk.data.verification?.points) fail(`junk answer awarded points for ${view.id}`);
 
-    // A known football name outside this key must be reported as unrecognised.
+    // A football name outside this key is researched. It may be accepted when a
+    // live checker confirms it, and otherwise it must return a clear status.
     const outside = QUESTION_BANK.flatMap((item) => item.answers.map((answer) => answer.value)).find(
       (name) => checkAnswer(question, name).status === 'unrecognised',
     );
@@ -76,8 +81,11 @@ async function main() {
         questionId: view.id,
         answer: outside,
       });
-      if (unknown.data.accepted) fail(`out-of-key answer accepted for ${view.id}`);
-      if (unknown.data.verdict !== 'unrecognised') fail(`${view.id}: verdict ${unknown.data.verdict}`);
+      const status = unknown.data.verification?.status;
+      if (!status) fail(`${view.id}: out-of-key answer gave no verification result`);
+      if (!unknown.data.accepted && status === 'CORRECT') {
+        fail(`${view.id}: CORRECT answer was rejected`);
+      }
     }
 
     const res = await call<AnswerResponse>(`/game/${game.gameId}/answer`, {

@@ -55,6 +55,7 @@ npx tsx scripts/answer-check.ts   # answer key + forgiving matching, no server n
 npx tsx scripts/game-flow.ts      # seven answers, worth a full game, then a replay
 npx tsx scripts/pair-check.ts     # 3-2-1 content; add a URL to play a full game
 npx tsx scripts/fixture.ts        # builds a test account with points for UI testing
+npm run verify-check              # answer statuses and rarity, no network needed
 ```
 
 ## Deploy (Cloudflare Workers + D1)
@@ -73,6 +74,38 @@ still uses Express + SQLite, so both servers keep the same API routes.
 `npx tsx scripts/deploy-check.ts <url>` plays two games and buys a player against a
 deployed site.
 
+## Answer checking (live search) and rarity
+
+Every submitted answer is checked on the server in three steps:
+
+1. **Curated key.** `server/content/questions/*` is the question-specific answer
+   and rarity dataset. A name in the key is answered from the dataset, with no
+   network call.
+2. **Cache.** `answer_verifications` keeps earlier live results, so the same
+   name is not searched twice. Only `CORRECT` and `INCORRECT` are cached.
+3. **Live search.** Anything else goes to Google Gemini with Google Search
+   grounding (`server/verify/gemini.ts`). The result is one of four statuses:
+   `CORRECT`, `INCORRECT`, `AMBIGUOUS` or `UNVERIFIABLE`.
+
+A `CORRECT` result with no grounded source is downgraded to `UNVERIFIABLE`: a
+model guess never scores. Only `CORRECT` awards points; the other three leave
+the round open so the player can try again.
+
+Rarity is a separate step. The curated key sets the tier for its answers.
+Answers confirmed by live search get a stable tier from the question id and the
+canonical name, and that tier is written to `answer_rarity`, so the same answer
+always earns the same goal. Search ranking and model output never pick the goal.
+
+Set the key as a server secret (never in the client):
+
+| Name | Use |
+| --- | --- |
+| `GEMINI_API_KEY` | Google AI Studio key with the Generative Language API |
+| `GEMINI_MODEL` | Optional, defaults to `gemini-2.5-flash` |
+
+Without a key the game still runs: curated answers score normally, and any other
+name comes back `UNVERIFIABLE` with no points.
+
 ## Answers, goals and scoring
 
 Each answer is validated on the server:
@@ -90,27 +123,31 @@ To add an accepted answer, add a line to the question in `server/content/questio
 `npx tsx scripts/answer-check.ts`. No gameplay code changes. Unused rarities are fine;
 every question needs at least two tiers.
 
-## 3-2-1 mode
+## 3-2-1 mode (club vs country)
 
-`/321` is a second game on the same account, shop and leaderboard.
+`/321` is a run game on the same account, shop and leaderboard.
 
-- A game is seven rounds. Each round shows two clubs from the 15 in `clubs.ts`.
-- The player has 20 seconds to name a footballer who played for both. A timeout records the
-  round as a miss and moves on; missed rounds score nothing.
-- The name is matched with the same forgiving matcher as the question game, then the player's
-  rarity tier picks the goal and plays the usual celebration.
-- Answers are the players who appear in both clubs' lists in `players.ts`. Two clubs only
-  become a round when at least seven players link them (`MIN_PAIR_ANSWERS`). A club with fewer
-  than seven shared players never appears, so every round always has at least seven answers.
+- Each round shows one club from the 15 in `clubs.ts` and one national team from the 10 in
+  `countries.ts`.
+- The player has 20 seconds to name a footballer who made a senior first-team appearance for
+  the club and won a senior cap for the country. Loans and former players count; youth-only
+  spells and contract-only moves do not.
+- A correct answer adds one to the streak, scores the goal for that answer's rarity and loads a
+  new random club + country. A wrong answer or a timeout ends the run and banks the score.
+- The same name cannot be used twice in one run.
+- Every club × country pair is playable: 15 × 10 = 150 rounds. The dataset below is the
+  ranking table, so a listed name scores at once. Any other name goes to the live search
+  checker, and only a sourced yes counts.
 
-To add a footballer, add one row to `server/content/pairs/players.ts`:
+To add a footballer, add one row to `server/content/pairs/club-country.ts`:
 
 ```ts
-['Pavel Nedvěd', 5, 'lazio juventus', 'nedved'],
+['Pavel Nedvěd', 4, 'italy', 'juventus', 'nedved'],
 ```
 
-Then run `npx tsx scripts/pair-check.ts`. Unknown club ids, duplicate names and clubs without
-any pair are reported there.
+Row shape: name, rarity tier, country id, club ids, aliases. Then run
+`npx tsx scripts/pair-check.ts`. Unknown club or country ids, duplicate names and thin rounds
+are reported there.
 
 ## Replaceable content
 

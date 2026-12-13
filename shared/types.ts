@@ -48,6 +48,10 @@ export interface AnsweredGoal {
   points: number;
   tier: RarityTier;
   rarityLabel: string;
+  /** Sources and evidence from the answer check, shown after the game. */
+  sources?: VerificationSource[];
+  evidence?: string;
+  checkedBy?: VerificationResult['checkedBy'];
   /** 3-2-1 rounds that ran out of time: no goal, no points. */
   missed?: boolean;
 }
@@ -58,11 +62,46 @@ export interface GameStartResponse {
   pointsBalance: number;
 }
 
+/* ------------------------- answer verification ------------------------- */
+
+/** Only CORRECT awards points. The other three leave the round open. */
+export type VerificationStatus = 'CORRECT' | 'INCORRECT' | 'AMBIGUOUS' | 'UNVERIFIABLE';
+
+export interface VerificationSource {
+  title: string;
+  url: string;
+}
+
+/** The structured result of checking one submitted answer. */
+export interface VerificationResult {
+  status: VerificationStatus;
+  /** Canonical spelling of the player, entity or name. */
+  canonicalName?: string;
+  /** One or two sentences of supporting evidence. */
+  evidence: string;
+  sources: VerificationSource[];
+  /** 1 = most common answer, 7 = rarest. Only set for CORRECT answers. */
+  rarityRank?: RarityTier;
+  goalId?: GoalId;
+  goalName?: string;
+  points?: number;
+  /** Confidence reported by the checker, 0-1. */
+  confidence?: number;
+  /** How the result was produced. */
+  checkedBy: 'dataset' | 'live-search' | 'search-unavailable';
+  /** True when the player can simply try another answer. */
+  retryable: boolean;
+  /** Extra notes for the player and for debugging. */
+  notes?: string;
+}
+
 export interface AnswerResponse {
   accepted: boolean;
   /** Why a rejected answer was rejected. */
-  verdict?: 'incorrect' | 'unrecognised';
+  verdict?: 'incorrect' | 'unrecognised' | 'ambiguous' | 'unverifiable';
   message?: string;
+  /** Structured check result. Present on every answer attempt. */
+  verification?: VerificationResult;
   answeredCount?: number;
   score?: number;
   lastGoal?: AnsweredGoal;
@@ -80,7 +119,7 @@ export interface GameSummary {
 
 /* ------------------------------ 3-2-1 mode ------------------------------ */
 
-export interface PairClubView {
+export interface ClubView {
   id: string;
   name: string;
   short: string;
@@ -89,24 +128,47 @@ export interface PairClubView {
   crest: string;
 }
 
-export interface PairRoundView {
+export interface CountryView {
+  id: string;
+  name: string;
+  short: string;
+  flag: string;
+  color: string;
+}
+
+/** One club vs country round. */
+export interface RunRoundView {
   index: number;
-  pairId: string;
-  clubA: PairClubView;
-  clubB: PairClubView;
+  roundId: string;
+  club: ClubView;
+  country: CountryView;
   answerCount: number;
 }
 
-export interface PairStartResponse {
+export interface RunStartResponse {
   gameId: string;
-  rounds: PairRoundView[];
+  round: RunRoundView;
   seconds: number;
   pointsBalance: number;
+  streak: number;
+  score: number;
 }
 
-export interface PairAnswerResponse extends AnswerResponse {
-  /** True when the round ended on the timer instead of an answer. */
-  skipped?: boolean;
+export interface RunAnswerResponse {
+  accepted: boolean;
+  verdict?: 'incorrect' | 'ambiguous' | 'unverifiable';
+  message?: string;
+  verification?: VerificationResult;
+  /** The scored goal, when the answer was accepted. */
+  goal?: AnsweredGoal;
+  score: number;
+  streak: number;
+  /** The next club + country after a correct answer. */
+  nextRound?: RunRoundView;
+  /** True when the run ended on a wrong answer or on the timer. */
+  runOver: boolean;
+  /** Present when this response ended the run. */
+  summary?: GameSummary;
 }
 
 export interface RecentGame {

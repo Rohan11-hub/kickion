@@ -27,6 +27,11 @@ export interface AssetsBinding {
 export interface Env {
   DB: D1Database;
   ASSETS: AssetsBinding;
+  /** Google AI Studio key. Set as a Worker secret; never read by the client. */
+  GEMINI_API_KEY?: string;
+  /** Accepted alias for the same secret. */
+  GEMINI_API?: string;
+  GEMINI_MODEL?: string;
 }
 
 export interface UserRow {
@@ -60,6 +65,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS games_status_idx ON games (status, score DESC);`,
   `CREATE TABLE IF NOT EXISTS seen_questions (user_id TEXT NOT NULL, question_id TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (user_id, question_id));`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  `CREATE TABLE IF NOT EXISTS answer_verifications (question_id TEXT NOT NULL, answer_key TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (question_id, answer_key));`,
+  `CREATE TABLE IF NOT EXISTS answer_rarity (question_id TEXT NOT NULL, answer_key TEXT NOT NULL, tier INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (question_id, answer_key));`,
+  `CREATE TABLE IF NOT EXISTS verification_log (id INTEGER PRIMARY KEY AUTOINCREMENT, question_id TEXT NOT NULL, answer TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL);`,
 ].join('\n');
 
 let schemaReady: Promise<void> | null = null;

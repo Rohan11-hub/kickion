@@ -4,15 +4,16 @@
 import { z } from 'zod';
 import type { D1Database, Env, GameRow, UserRow } from './d1';
 import { clearSessionCookie, hashPassword, readSession, sessionCookie, verifyPassword } from './auth';
-import { QUESTION_BANK, checkAnswer, validateBank } from '../../server/content/questions/index';
+import { QUESTION_BANK, checkAnswer, normaliseAnswer, validateBank } from '../../server/content/questions/index';
 import {
-  PAIRS_PER_GAME,
-  PAIR_SECONDS,
-  checkPairAnswer,
-  pairById,
-  pairClubView,
-  pickPairs,
-  validatePairs,
+  ROUND_SECONDS,
+  checkRoundAnswer,
+  clubView,
+  countryView,
+  pickRound,
+  roundById,
+  validateRounds,
+  type ClubCountryRound,
 } from '../../server/content/pairs/index';
 import {
   DEFAULT_PLAYER_ID,
@@ -21,16 +22,20 @@ import {
   goalByTier,
   playerById,
 } from '../../shared/catalog';
+import { evaluateAnswer } from '../../server/verify/evaluate';
+import { d1VerificationCache, logVerification } from './verify-cache';
 import type {
   AnsweredGoal,
   AnswerResponse,
   GameStartResponse,
   GameSummary,
   LeaderRow,
-  PairAnswerResponse,
-  PairStartResponse,
   PublicUser,
   RecentGame,
+  RunAnswerResponse,
+  RunRoundView,
+  RunStartResponse,
+  VerificationResult,
 } from '../../shared/types';
 
 const bankProblems = validateBank(QUESTION_BANK);
@@ -38,9 +43,9 @@ if (bankProblems.length) {
   throw new Error(`Question bank problems:\n${bankProblems.join('\n')}`);
 }
 
-const pairProblems = validatePairs();
-if (pairProblems.length) {
-  throw new Error(`3-2-1 problems:\n${pairProblems.join('\n')}`);
+const roundProblems = validateRounds();
+if (roundProblems.length) {
+  throw new Error(`3-2-1 problems:\n${roundProblems.join('\n')}`);
 }
 
 /* ----------------------------- helpers ----------------------------- */
@@ -110,6 +115,40 @@ function shuffle<T>(items: T[]): T[] {
   return copy;
 }
 
+/** Live-search settings for this Worker. The key comes from a Worker secret. */
+function searchConfig(env: Env) {
+  return { apiKey: env.GEMINI_API_KEY ?? env.GEMINI_API, model: env.GEMINI_MODEL };
+}
+
+/** Turn a failed check into the message the player sees. */
+function rejectionFor(answer: string, verification: VerificationResult): AnswerResponse {
+  if (verification.status === 'INCORRECT') {
+    return {
+      accepted: false,
+      verdict: 'incorrect',
+      message: `“${answer}” does not meet this question. Check the name, or try another answer.`,
+      verification,
+    };
+  }
+  if (verification.status === 'AMBIGUOUS') {
+    return {
+      accepted: false,
+      verdict: 'ambiguous',
+      message: 'That answer could mean more than one player. Add the first name, or try another.',
+      verification,
+    };
+  }
+  return {
+    accepted: false,
+    verdict: 'unverifiable',
+    message:
+      verification.checkedBy === 'search-unavailable'
+        ? 'Live checking is unavailable, so that name cannot be confirmed. Try a known answer, or try again.'
+        : 'We could not confirm that answer with a source. Try another spelling or another answer.',
+    verification,
+  };
+}
+
 function parseAnswers(raw: string): AnsweredGoal[] {
   try {
     const parsed = JSON.parse(raw);
@@ -175,12 +214,12 @@ const answerSchema = z.object({
 
 const playerIdSchema = z.object({ playerId: z.string().min(1) });
 
-const pairAnswerSchema = z.object({
-  questionId: z.string().min(1),
+const runAnswerSchema = z.object({
+  roundId: z.string().min(1),
   answer: z.string().trim().min(1, 'Type an answer.').max(80),
 });
 
-const pairRoundSchema = z.object({ questionId: z.string().min(1) });
+const runSkipSchema = z.object({ roundId: z.string().min(1) });
 
 /* ------------------------------- routes ------------------------------ */
 
@@ -378,32 +417,32 @@ export async function api(request: Request, env: Env): Promise<Response> {
     if (!question) return fail('Question data is missing.', 500);
 
     const check = checkAnswer(question, parsed.data.answer);
-    if (check.status !== 'correct') {
-      const payload: AnswerResponse =
-        check.status === 'unrecognised'
-          ? {
-              accepted: false,
-              verdict: 'unrecognised',
-              message: `“${parsed.data.answer.trim()}” is not in this question’s key yet. Try another answer.`,
-            }
-          : {
-              accepted: false,
-              verdict: 'incorrect',
-              message: 'That answer is not one we recognise. Check the spelling, or try another answer.',
-            };
-      return json(payload);
+    const verification = await evaluateAnswer({
+      question: { id: question.id, prompt: question.prompt },
+      answer: parsed.data.answer,
+      curated: check.status === 'correct' ? check.entry : undefined,
+      cache: d1VerificationCache(db),
+      search: searchConfig(env),
+    });
+    await logVerification(db, question.id, parsed.data.answer, verification.status, verification.notes ?? verification.evidence);
+
+    if (verification.status !== 'CORRECT' || !verification.rarityRank) {
+      return json(rejectionFor(parsed.data.answer.trim(), verification));
     }
 
-    const goal = goalByTier(check.entry.rarity);
+    const goal = goalByTier(verification.rarityRank);
     const entry: AnsweredGoal = {
       questionId: question.id,
       questionPrompt: question.prompt,
-      answer: check.entry.value,
+      answer: verification.canonicalName ?? parsed.data.answer.trim(),
       goalId: goal.id,
       goalName: goal.name,
       points: goal.points,
-      tier: check.entry.rarity,
+      tier: verification.rarityRank,
       rarityLabel: goal.rarityLabel,
+      sources: verification.sources,
+      evidence: verification.evidence,
+      checkedBy: verification.checkedBy,
     };
 
     const goals = [...answered, entry];
@@ -446,6 +485,7 @@ export async function api(request: Request, env: Env): Promise<Response> {
       answeredCount: goals.length,
       score,
       lastGoal: entry,
+      verification,
       complete,
     };
     if (complete && fresh) {
@@ -551,155 +591,229 @@ export async function api(request: Request, env: Env): Promise<Response> {
     return json({ ...gameSummary(game, user.points), questionIds: JSON.parse(game.question_ids) });
   }
 
-  /* -------------------------------- 3-2-1 ----------------------------- */
+/* -------------------------------- 3-2-1 ----------------------------- */
 
-  if (path === '/321/start' && method === 'POST') {
-    if (!user) return fail('You must be signed in.', 401);
-    const pairs = pickPairs(PAIRS_PER_GAME);
-    const gameId = crypto.randomUUID();
-    const now = Date.now();
-    await db.batch([
-      db.prepare(`UPDATE games SET status = 'abandoned' WHERE user_id = ? AND status = 'active'`).bind(user.id),
-      db
-        .prepare(
-          `INSERT INTO games (id, user_id, question_ids, answers, score, status, started_at)
-           VALUES (?, ?, ?, '[]', 0, 'active', ?)`,
-        )
-        .bind(gameId, user.id, JSON.stringify(pairs.map((pair) => pair.id)), now),
-    ]);
+function roundView(round: ClubCountryRound, index: number): RunRoundView {
+  return {
+    index,
+    roundId: round.id,
+    club: clubView(round.club),
+    country: countryView(round.country),
+    answerCount: round.answers.length,
+  };
+}
 
-    const payload: PairStartResponse = {
-      gameId,
-      rounds: pairs.map((pair, index) => ({
-        index,
-        pairId: pair.id,
-        clubA: pairClubView(pair.clubA),
-        clubB: pairClubView(pair.clubB),
-        answerCount: pair.answers.length,
-      })),
-      seconds: PAIR_SECONDS,
-      pointsBalance: user.points,
-    };
-    return json(payload);
-  }
+function roundsScore(goals: AnsweredGoal[]): number {
+  return goals.reduce((sum, goal) => sum + goal.points, 0);
+}
 
-  if (segments.length === 3 && segments[0] === '321' && (segments[2] === 'answer' || segments[2] === 'skip') && method === 'POST') {
-    if (!user) return fail('You must be signed in.', 401);
-    const game = await db
-      .prepare('SELECT * FROM games WHERE id = ? AND user_id = ?')
-      .bind(segments[1], user.id)
-      .first<GameRow>();
-    if (!game) return fail('Game not found.', 404);
-    if (game.status !== 'active') return fail('This game is already finished.', 409);
+/** End the run: save the score, mark it completed and credit the points once. */
+async function finishRun(
+  db: D1Database,
+  user: UserRow,
+  game: GameRow,
+  goals: AnsweredGoal[],
+): Promise<{ score: number; credited: boolean; completedAt: number }> {
+  const score = roundsScore(goals);
+  const now = Date.now();
+  const [, credit] = await db.batch([
+    db
+      .prepare(
+        `UPDATE games SET answers = ?, score = ?, status = 'completed', completed_at = ?
+         WHERE id = ? AND status = 'active'`,
+      )
+      .bind(JSON.stringify(goals), score, now, game.id),
+    db
+      .prepare(
+        `UPDATE users SET points = points + ?
+         WHERE id = ? AND EXISTS (SELECT 1 FROM games WHERE id = ? AND status = 'completed' AND completed_at = ?)`,
+      )
+      .bind(score, user.id, game.id, now),
+  ]);
+  return { score, credited: credit.meta.changes > 0, completedAt: now };
+}
 
-    const parsed = segments[2] === 'answer' ? pairAnswerSchema.safeParse(await body(request)) : null;
-    const skipBody = segments[2] === 'skip' ? pairRoundSchema.safeParse(await body(request)) : null;
-    if (parsed && !parsed.success) return fail(parsed.error.issues[0]?.message ?? 'Check your answer.', 400);
-    if (skipBody && !skipBody.success) return fail('Round missing.', 400);
+if (path === '/321/start' && method === 'POST') {
+  if (!user) return fail('You must be signed in.', 401);
+  const round = pickRound();
+  const gameId = crypto.randomUUID();
+  const now = Date.now();
+  await db.batch([
+    db.prepare(`UPDATE games SET status = 'abandoned' WHERE user_id = ? AND status = 'active'`).bind(user.id),
+    db
+      .prepare(
+        `INSERT INTO games (id, user_id, question_ids, answers, score, status, started_at)
+         VALUES (?, ?, ?, '[]', 0, 'active', ?)`,
+      )
+      .bind(gameId, user.id, JSON.stringify([round.id]), now),
+  ]);
 
-    const pairIds: string[] = JSON.parse(game.question_ids);
-    const answered = parseAnswers(game.answers);
-    if (answered.length >= PAIRS_PER_GAME) return fail('This game is already finished.', 409);
+  const payload: RunStartResponse = {
+    gameId,
+    round: roundView(round, 0),
+    seconds: ROUND_SECONDS,
+    pointsBalance: user.points,
+    streak: 0,
+    score: 0,
+  };
+  return json(payload);
+}
 
-    const questionId = parsed ? parsed.data.questionId : skipBody!.data.questionId;
-    const currentId = pairIds[answered.length];
-    if (questionId !== currentId) return fail('That round is not active. Reload the page.', 409);
+if (segments.length === 3 && segments[0] === '321' && (segments[2] === 'answer' || segments[2] === 'skip') && method === 'POST') {
+  if (!user) return fail('You must be signed in.', 401);
+  const game = await db
+    .prepare('SELECT * FROM games WHERE id = ? AND user_id = ?')
+    .bind(segments[1], user.id)
+    .first<GameRow>();
+  if (!game) return fail('Game not found.', 404);
+  if (game.status !== 'active') return fail('This run is already over.', 409);
 
-    const pair = pairById(currentId);
-    if (!pair) return fail('Round data is missing.', 500);
+  const isAnswer = segments[2] === 'answer';
+  const parsed = isAnswer ? runAnswerSchema.safeParse(await body(request)) : null;
+  const skipBody = isAnswer ? null : runSkipSchema.safeParse(await body(request));
+  if (parsed && !parsed.success) return fail(parsed.error.issues[0]?.message ?? 'Check your answer.', 400);
+  if (skipBody && !skipBody.success) return fail('Round missing.', 400);
 
-    let entry: AnsweredGoal;
-    if (parsed) {
-      const check = checkPairAnswer(pair, parsed.data.answer);
-      if (check.status !== 'correct') {
-        const payload: AnswerResponse =
-          check.status === 'unrecognised'
-            ? {
-                accepted: false,
-                verdict: 'unrecognised',
-                message: `We know ${parsed.data.answer.trim()}, but not for these two clubs. Try another name.`,
-              }
-            : {
-                accepted: false,
-                verdict: 'incorrect',
-                message: 'That name is not one we recognise. Check the spelling, or try another player.',
-              };
-        return json(payload);
-      }
-      const goal = goalByTier(check.entry.rarity);
-      entry = {
-        questionId: pair.id,
-        questionPrompt: pair.question.prompt,
-        answer: check.entry.value,
-        goalId: goal.id,
-        goalName: goal.name,
-        points: goal.points,
-        tier: check.entry.rarity,
-        rarityLabel: goal.rarityLabel,
-      };
-    } else {
-      entry = {
-        questionId: pair.id,
-        questionPrompt: pair.question.prompt,
-        answer: 'No answer',
-        goalId: 'tap-in',
-        goalName: 'No goal',
-        points: 0,
-        tier: 1,
-        rarityLabel: 'Missed',
-        missed: true,
-      };
-    }
+  const roundIds: string[] = JSON.parse(game.question_ids);
+  const answered = parseAnswers(game.answers);
+  const currentId = roundIds[answered.length];
+  const roundId = parsed ? parsed.data.roundId : skipBody!.data.roundId;
+  if (roundId !== currentId) return fail('That round is not active. Reload the page.', 409);
+  const round = roundById(currentId);
+  if (!round) return fail('Round data is missing.', 500);
 
-    const goals = [...answered, entry];
-    const score = goals.reduce((sum, item) => sum + item.points, 0);
-    const complete = goals.length >= PAIRS_PER_GAME;
-    const now = Date.now();
-
-    if (complete) {
-      const [, credit] = await db.batch([
-        db
-          .prepare(
-            `UPDATE games SET answers = ?, score = ?, status = 'completed', completed_at = ?
-             WHERE id = ? AND status = 'active'`,
-          )
-          .bind(JSON.stringify(goals), score, now, game.id),
-        db
-          .prepare(
-            `UPDATE users SET points = points + ?
-             WHERE id = ? AND EXISTS (SELECT 1 FROM games WHERE id = ? AND status = 'completed' AND completed_at = ?)`,
-          )
-          .bind(score, user.id, game.id, now),
-      ]);
-      if (credit.meta.changes === 0) return fail('This game is already finished.', 409);
-    } else {
-      const updated = await db
-        .prepare(`UPDATE games SET answers = ?, score = ? WHERE id = ? AND status = 'active'`)
-        .bind(JSON.stringify(goals), score, game.id)
-        .run();
-      if (updated.meta.changes === 0) return fail('This game is already finished.', 409);
-    }
-
+  if (!parsed) {
+    const { score, completedAt } = await finishRun(db, user, game, answered);
     const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
-    const payload: PairAnswerResponse = {
-      accepted: true,
-      answeredCount: goals.length,
+    const payload: RunAnswerResponse = {
+      accepted: false,
+      message: `Time. The run ends after ${answered.length} correct ${answered.length === 1 ? 'answer' : 'answers'}.`,
       score,
-      complete,
+      streak: answered.length,
+      runOver: true,
+      summary: gameSummary(
+        { ...game, answers: JSON.stringify(answered), score, status: 'completed', completed_at: completedAt },
+        fresh?.points ?? user.points + score,
+      ),
     };
-    if (parsed) payload.lastGoal = entry;
-    if (!parsed) payload.skipped = true;
-    if (complete && fresh) {
-      return json({
-        ...payload,
-        summary: gameSummary(
-          { ...game, answers: JSON.stringify(goals), score, status: 'completed', completed_at: now },
-          fresh.points,
-        ),
-      });
-    }
     return json(payload);
   }
+
+  const answer = parsed.data.answer.trim();
+  const needle = normaliseAnswer(answer);
+  const duplicate = answered.find((goal) => normaliseAnswer(goal.answer) === needle);
+  if (duplicate) {
+    const payload: RunAnswerResponse = {
+      accepted: false,
+      verdict: 'incorrect',
+      message: `${duplicate.answer} is already used in this run. Try another player.`,
+      score: roundsScore(answered),
+      streak: answered.length,
+      runOver: false,
+    };
+    return json(payload);
+  }
+
+  const check = checkRoundAnswer(round, answer);
+  const verification = await evaluateAnswer({
+    question: { id: round.id, prompt: round.question.prompt },
+    answer,
+    curated: check.status === 'correct' ? check.entry : undefined,
+    cache: d1VerificationCache(db),
+    search: searchConfig(env),
+  });
+  await logVerification(db, round.id, answer, verification.status, verification.notes ?? verification.evidence);
+
+  if (verification.status === 'INCORRECT') {
+    const { score, completedAt } = await finishRun(db, user, game, answered);
+    const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
+    const payload: RunAnswerResponse = {
+      accepted: false,
+      verdict: 'incorrect',
+      message: `“${answer}” does not count. The run ends after ${answered.length} correct ${answered.length === 1 ? 'answer' : 'answers'}.`,
+      verification,
+      score,
+      streak: answered.length,
+      runOver: true,
+      summary: gameSummary(
+        { ...game, answers: JSON.stringify(answered), score, status: 'completed', completed_at: completedAt },
+        fresh?.points ?? user.points + score,
+      ),
+    };
+    return json(payload);
+  }
+
+  if (verification.status !== 'CORRECT' || !verification.rarityRank) {
+    const rejection = rejectionFor(answer, verification);
+    const verdict =
+      rejection.verdict === 'ambiguous'
+        ? ('ambiguous' as const)
+        : rejection.verdict === 'unverifiable'
+          ? ('unverifiable' as const)
+          : ('incorrect' as const);
+    const payload: RunAnswerResponse = {
+      accepted: false,
+      verdict,
+      message: rejection.message,
+      verification,
+      score: roundsScore(answered),
+      streak: answered.length,
+      runOver: false,
+    };
+    return json(payload);
+  }
+
+  const canonical = verification.canonicalName ?? answer;
+  if (answered.some((goal) => normaliseAnswer(goal.answer) === normaliseAnswer(canonical))) {
+    const payload: RunAnswerResponse = {
+      accepted: false,
+      verdict: 'incorrect',
+      message: `${canonical} is already used in this run. Try another player.`,
+      verification,
+      score: roundsScore(answered),
+      streak: answered.length,
+      runOver: false,
+    };
+    return json(payload);
+  }
+
+  const goal = goalByTier(verification.rarityRank);
+  const entry: AnsweredGoal = {
+    questionId: round.id,
+    questionPrompt: round.question.prompt,
+    answer: canonical,
+    goalId: goal.id,
+    goalName: goal.name,
+    points: goal.points,
+    tier: verification.rarityRank,
+    rarityLabel: goal.rarityLabel,
+    sources: verification.sources,
+    evidence: verification.evidence,
+    checkedBy: verification.checkedBy,
+  };
+
+  const goals = [...answered, entry];
+  const score = roundsScore(goals);
+  const next = pickRound(roundIds, round);
+  const nextIds = [...roundIds, next.id];
+
+  const updated = await db
+    .prepare(`UPDATE games SET answers = ?, score = ?, question_ids = ? WHERE id = ? AND status = 'active'`)
+    .bind(JSON.stringify(goals), score, JSON.stringify(nextIds), game.id)
+    .run();
+  if (updated.meta.changes === 0) return fail('This run is already over.', 409);
+
+  const payload: RunAnswerResponse = {
+    accepted: true,
+    verification,
+    goal: entry,
+    score,
+    streak: goals.length,
+    nextRound: roundView(next, goals.length),
+    runOver: false,
+  };
+  return json(payload);
+}
 
   /* -------------------------------- shop ------------------------------ */
 

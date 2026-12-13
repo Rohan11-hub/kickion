@@ -10,6 +10,7 @@
     "start": "NODE_ENV=production tsx server/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "worker:build": "node worker/build.mjs",
+    "verify-check": "tsx scripts/verify-check.ts",
     "db:migrate": "node --env-file-if-exists=.env scripts/db-migrate.mjs"
   },
   "dependencies": {

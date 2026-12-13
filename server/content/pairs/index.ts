@@ -2,113 +2,74 @@ import { goalByTier, type RarityTier } from '../../../shared/catalog';
 import { matchAnswer, normaliseAnswer } from '../answer-match';
 import type { AnswerEntry, Question } from '../question-types';
 import { PAIR_CLUBS, PAIR_CLUB_IDS, type PairClub } from './clubs';
-import { PAIR_PLAYERS, type PairPlayer } from './players';
+import { CLUB_COUNTRY_PLAYERS, type ClubCountryPlayer } from './club-country';
+import { NATIONAL_TEAMS, NATIONAL_TEAM_IDS, countryById, type NationalTeam } from './countries';
 
 /**
- * 3-2-1 mode: two clubs are shown, the player names a footballer who played for
- * both within 20 seconds.
+ * 3-2-1: club vs country.
  *
- * The mode reads from the club table (`clubs.ts`) and the player table
- * (`players.ts`). Pairs, answer keys and rarities are all built here, so adding
- * a footballer to `players.ts` is the only step needed to grow the game.
+ * Every round shows one club and one national team. The player names a
+ * footballer who made a senior first-team appearance for the club AND won a
+ * senior cap for the country.
+ *
+ * Rounds are every club in `clubs.ts` × every country in `countries.ts`: 15 × 10 = 150.
+ * The dataset below is only the ranking table (it sets the goal). A name that is not
+ * listed for the round goes to live search, which accepts or rejects it.
  */
 
-export const PAIRS_PER_GAME = 7;
-export const PAIR_SECONDS = 20;
-export const MIN_PAIR_ANSWERS = 7;
+export const ROUND_SECONDS = 20;
 
-export interface ClubPair {
+export interface ClubCountryRound {
   id: string;
-  clubA: PairClub;
-  clubB: PairClub;
+  club: PairClub;
+  country: NationalTeam;
+  /** Known valid answers for this club + country. */
   answers: AnswerEntry[];
   question: Question;
 }
 
-/* ------------------------------------------------------------------ */
-/* Build the player index (one entry per name, clubs merged)           */
-/* ------------------------------------------------------------------ */
+const clubOf = (id: string) => PAIR_CLUBS.find((club) => club.id === id)!;
 
-const playersByName = new Map<string, PairPlayer>();
+/** Group players by club + country. */
+const byCombination = new Map<string, ClubCountryPlayer[]>();
 
-for (const row of PAIR_PLAYERS) {
-  // A player needs two of the listed clubs to join a pair; anything less is
-  // skipped instead of failing the whole mode.
-  const clubIds = [...new Set(row.clubIds.filter((id) => PAIR_CLUB_IDS.has(id)))];
-  if (clubIds.length < 2) continue;
-  const key = normaliseAnswer(row.name);
-  const existing = playersByName.get(key);
-  if (!existing) {
-    playersByName.set(key, { ...row, clubIds: [...new Set(clubIds)] });
-    continue;
-  }
-  for (const clubId of clubIds) {
-    if (!existing.clubIds.includes(clubId)) existing.clubIds.push(clubId);
-  }
-  existing.tier = Math.min(existing.tier, row.tier) as RarityTier;
-  for (const alias of row.aliases) {
-    if (!existing.aliases.includes(alias)) existing.aliases.push(alias);
+for (const player of CLUB_COUNTRY_PLAYERS) {
+  for (const clubId of player.clubIds) {
+    const key = `${clubId}--${player.countryId}`;
+    const list = byCombination.get(key);
+    if (list) list.push(player);
+    else byCombination.set(key, [player]);
   }
 }
 
-export const PLAYER_POOL: PairPlayer[] = [...playersByName.values()];
-
-/* ------------------------------------------------------------------ */
-/* Build every playable pair                                           */
-/* ------------------------------------------------------------------ */
-
-const pairAnswers = new Map<string, PairPlayer[]>();
-
-for (const player of PLAYER_POOL) {
-  const clubs = [...player.clubIds].sort((a, b) => PAIR_CLUBS.findIndex((c) => c.id === a) - PAIR_CLUBS.findIndex((c) => c.id === b));
-  for (let i = 0; i < clubs.length; i += 1) {
-    for (let j = i + 1; j < clubs.length; j += 1) {
-      const key = `${clubs[i]}+${clubs[j]}`;
-      const list = pairAnswers.get(key);
-      if (list) list.push(player);
-      else pairAnswers.set(key, [player]);
-    }
-  }
+function roundPrompt(club: PairClub, country: NationalTeam): string {
+  return `Name a footballer who played for ${club.name} and played for the ${country.name} national team.`;
 }
 
-const clubOf = (id: string): PairClub => PAIR_CLUBS.find((club) => club.id === id)!;
-
-const PAIR_ORDER = new Map(PAIR_CLUBS.map((club, index) => [club.id, index]));
-
-function pairPrompt(clubA: PairClub, clubB: PairClub): string {
-  return `Name a player who played for both ${clubA.name} and ${clubB.name}.`;
-}
-
-export const PAIRS: ClubPair[] = [...pairAnswers.entries()]
-  .filter(([, players]) => players.length >= MIN_PAIR_ANSWERS)
-  .map(([key, players]) => {
-    const [aId, bId] = key.split('+');
-    const clubA = clubOf(aId);
-    const clubB = clubOf(bId);
+export const ROUNDS: ClubCountryRound[] = PAIR_CLUBS.flatMap((club) =>
+  NATIONAL_TEAMS.map<ClubCountryRound>((country) => {
+    const key = `${club.id}--${country.id}`;
+    const players = byCombination.get(key) ?? [];
     const answers: AnswerEntry[] = players
       .slice()
-      .sort((x, y) => x.tier - y.tier || x.name.localeCompare(y.name))
-      .map((player) => ({ value: player.name, rarity: player.tier, aliases: player.aliases }));
-    const prompt = pairPrompt(clubA, clubB);
+      .sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name))
+      .map((player) => ({ value: player.name, rarity: player.tier as RarityTier, aliases: player.aliases }));
+    const prompt = roundPrompt(club, country);
     return {
       id: key,
-      clubA,
-      clubB,
+      club,
+      country,
       answers,
-      question: { id: `pair:${key}`, category: '3-2-1', prompt, answers },
+      question: { id: `321:${key}`, category: '3-2-1', prompt, answers },
     };
-  })
-  .sort((a, b) => {
-    const aIndex = PAIR_ORDER.get(a.clubA.id)! - PAIR_ORDER.get(b.clubA.id)!;
-    if (aIndex !== 0) return aIndex;
-    return PAIR_ORDER.get(a.clubB.id)! - PAIR_ORDER.get(b.clubB.id)!;
-  });
+  }),
+).sort((a, b) => a.id.localeCompare(b.id));
 
-const pairIndex = new Map(PAIRS.map((pair) => [pair.id, pair]));
+const roundIndex = new Map(ROUNDS.map((round) => [round.id, round]));
 
-export const pairById = (id: string): ClubPair | undefined => pairIndex.get(id);
+export const roundById = (id: string): ClubCountryRound | undefined => roundIndex.get(id);
 
-export const pairClubView = (club: PairClub) => ({
+export const clubView = (club: PairClub) => ({
   id: club.id,
   name: club.name,
   short: club.short,
@@ -117,86 +78,108 @@ export const pairClubView = (club: PairClub) => ({
   crest: club.crest,
 });
 
+export const countryView = (country: NationalTeam) => ({
+  id: country.id,
+  name: country.name,
+  short: country.short,
+  flag: country.flag,
+  color: country.color,
+});
+
 /* ------------------------------------------------------------------ */
 /* Answer checking                                                     */
 /* ------------------------------------------------------------------ */
 
-/**
- * Every name in the pool. Used only to tell "that is a footballer, but not for
- * these two clubs" (unrecognised) apart from "no idea who that is" (incorrect).
- */
-const KNOWN_PAIR_NAMES = new Set<string>();
+/** Every name in the dataset, for the "known but not for this pair" message. */
+const KNOWN_NAMES = new Set<string>();
 
-for (const player of PLAYER_POOL) {
+for (const player of CLUB_COUNTRY_PLAYERS) {
   for (const name of [player.name, ...player.aliases]) {
     const key = normaliseAnswer(name);
     if (!key) continue;
-    KNOWN_PAIR_NAMES.add(key);
+    KNOWN_NAMES.add(key);
     const tokens = key.split(' ');
-    if (tokens.length > 1) KNOWN_PAIR_NAMES.add(tokens[tokens.length - 1]);
+    if (tokens.length > 1) KNOWN_NAMES.add(tokens[tokens.length - 1]);
   }
 }
 
-export type PairCheck =
+export type RoundCheck =
   | { status: 'correct'; entry: AnswerEntry }
   | { status: 'unrecognised' }
   | { status: 'incorrect' };
 
-export function checkPairAnswer(pair: ClubPair, raw: string): PairCheck {
-  const match = matchAnswer(pair.question, raw);
+export function checkRoundAnswer(round: ClubCountryRound, raw: string): RoundCheck {
+  const match = matchAnswer(round.question, raw);
   if (match.status === 'correct') return match;
 
   const needle = normaliseAnswer(raw);
-  if (needle && KNOWN_PAIR_NAMES.has(needle)) return { status: 'unrecognised' };
+  if (needle && KNOWN_NAMES.has(needle)) return { status: 'unrecognised' };
   return { status: 'incorrect' };
 }
 
-/** The goal and points a pair answer earns, exactly like the main game. */
-export function pairGoal(pair: ClubPair, entry: AnswerEntry) {
-  return { pair, goal: goalByTier(entry.rarity) };
+/** The points a verified round answer earns, exactly like the main game. */
+export function roundGoal(entry: Pick<AnswerEntry, 'rarity'>) {
+  return goalByTier(entry.rarity);
 }
 
 /* ------------------------------------------------------------------ */
-/* Random pair selection                                               */
+/* Random round generation                                             */
 /* ------------------------------------------------------------------ */
 
-export function pickPairs(count = PAIRS_PER_GAME): ClubPair[] {
-  const copy = [...PAIRS];
+function shuffle<T>(items: T[]): T[] {
+  const copy = [...items];
   for (let i = copy.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-  return copy.slice(0, Math.min(count, copy.length));
+  return copy;
+}
+
+/**
+ * Pick a round that is not already in this run. Tries to avoid repeating the
+ * same club or country back to back as well.
+ */
+export function pickRound(usedIds: string[] = [], previous?: ClubCountryRound): ClubCountryRound {
+  const used = new Set(usedIds);
+  const fresh = ROUNDS.filter((round) => !used.has(round.id));
+  const base = fresh.length > 0 ? fresh : ROUNDS;
+  // Prefer rounds with a listed answer, so a player always has one safe name.
+  // Rounds with no listed answer stay in the pool and are used once those run out.
+  const listed = base.filter((round) => round.answers.length > 0);
+  const pool = listed.length > 0 ? listed : base;
+  const varied = pool.filter((round) => !previous || (round.club.id !== previous.club.id && round.country.id !== previous.country.id));
+  const options = varied.length > 0 ? varied : pool;
+  return options[Math.floor(Math.random() * options.length)];
 }
 
 /* ------------------------------------------------------------------ */
 /* Content checks                                                      */
 /* ------------------------------------------------------------------ */
 
-export function validatePairs(): string[] {
+export function validateRounds(): string[] {
   const problems: string[] = [];
 
-  for (const row of PAIR_PLAYERS) {
-    for (const clubId of row.clubIds) {
-      if (!PAIR_CLUB_IDS.has(clubId)) problems.push(`unknown club "${clubId}" for ${row.name}`);
+  for (const player of CLUB_COUNTRY_PLAYERS) {
+    if (!NATIONAL_TEAM_IDS.has(player.countryId)) {
+      problems.push(`unknown country "${player.countryId}" for ${player.name}`);
     }
-    if (row.tier < 1 || row.tier > 7) problems.push(`bad tier for ${row.name}`);
+    for (const clubId of player.clubIds) {
+      if (!PAIR_CLUB_IDS.has(clubId)) problems.push(`unknown club "${clubId}" for ${player.name}`);
+    }
+    if (player.clubIds.length === 0) problems.push(`no club for ${player.name}`);
+    if (player.tier < 1 || player.tier > 7) problems.push(`bad tier for ${player.name}`);
   }
 
-  for (const pair of PAIRS) {
+  if (ROUNDS.length === 0) problems.push('no playable club + country rounds');
+
+  for (const round of ROUNDS) {
     const seen = new Set<string>();
-    for (const answer of pair.answers) {
+    for (const answer of round.answers) {
       const key = normaliseAnswer(answer.value);
-      if (seen.has(key)) problems.push(`duplicate answer in ${pair.id}: ${answer.value}`);
+      if (seen.has(key)) problems.push(`duplicate answer in ${round.id}: ${answer.value}`);
       seen.add(key);
     }
   }
 
-  // A club with fewer than MIN_PAIR_ANSWERS shared players has no round of its
-  // own, so it simply never appears. That is fine: the pair pool stays easy.
-
   return problems;
 }
-
-export { PAIR_CLUBS };
-export type { PairClub };

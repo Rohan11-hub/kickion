@@ -1,27 +1,54 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { GOALS, MAX_GAME_SCORE, activePlayerDef } from '../../shared/catalog';
-import type { AnswerResponse, AnsweredGoal, GameStartResponse, GameSummary } from '../../shared/types';
+import type {
+  AnsweredGoal,
+  AnswerResponse,
+  GameStartResponse,
+  GameSummary,
+  VerificationResult,
+} from '../../shared/types';
 import StadiumScene from '../components/StadiumScene';
 import KickUps, { PlayerAvatar } from '../components/KickUps';
 import GoalBadge from '../components/GoalBadge';
+import AnswerResult, { AnswerRejected, Verifying } from '../components/AnswerResult';
+import MissAnimation from '../components/MissAnimation';
 import GoalAnimation from '../components/GoalAnimation';
 import { Button, Chip, ErrorNote, LinkButton, Panel, Points, Spinner } from '../components/ui';
 import { useAuth } from '../state/AuthContext';
 import { api, ApiError } from '../lib/api';
 import { playSound } from '../lib/sound';
 
-type Phase = 'idle' | 'loading' | 'playing' | 'sending' | 'timeout' | 'goal';
+type Phase = 'idle' | 'loading' | 'playing' | 'verifying' | 'goal' | 'result' | 'timeout';
 
 const SECONDS = 20;
 const ROUND_MS = SECONDS * 1000;
+/** Keep the VERIFYING ANSWER indicator readable even on a fast database hit. */
+const MIN_VERIFY_MS = 700;
 
-interface PendingGoal {
+interface PendingResult {
   goal: AnsweredGoal;
+  verification?: VerificationResult;
   score: number;
   complete: boolean;
   summary?: GameSummary;
 }
+
+interface Rejection {
+  status: 'incorrect' | 'ambiguous' | 'unverifiable';
+  message: string;
+  verification?: VerificationResult;
+}
+
+interface PendingMiss {
+  score: number;
+  complete: boolean;
+  summary?: GameSummary;
+  questionId: string;
+  questionPrompt: string;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export default function Play() {
   const { user, loading } = useAuth();
@@ -34,8 +61,10 @@ export default function Play() {
   const [goals, setGoals] = useState<AnsweredGoal[]>([]);
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState<AnsweredGoal | null>(null);
-  const [pending, setPending] = useState<PendingGoal | null>(null);
+  const [rejection, setRejection] = useState<Rejection | null>(null);
+  const [result, setResult] = useState<PendingResult | null>(null);
+  const [pendingMiss, setPendingMiss] = useState<PendingMiss | null>(null);
+  const [checkingAnswer, setCheckingAnswer] = useState('');
   const [attempts, setAttempts] = useState(0);
   const [missed, setMissed] = useState(false);
   const [deadline, setDeadline] = useState<number | null>(null);
@@ -59,8 +88,8 @@ export default function Play() {
     setIndex(0);
     setInput('');
     setAttempts(0);
-    setFeedback(null);
-    setPending(null);
+    setRejection(null);
+    setResult(null);
     setMissed(false);
     try {
       const data = await api.post<GameStartResponse>('/game/start');
@@ -82,36 +111,44 @@ export default function Play() {
       setError('Type an answer first.');
       return;
     }
-    setPhase('sending');
+    setPhase('verifying');
+    setCheckingAnswer(answer);
     setError('');
+    setRejection(null);
+    const startedAt = Date.now();
     try {
       const res = await api.post<AnswerResponse>(`/game/${game.gameId}/answer`, {
         questionId: question.id,
         answer,
       });
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < MIN_VERIFY_MS) await sleep(MIN_VERIFY_MS - elapsed);
+
       if (!res.accepted || !res.lastGoal) {
-        setError(res.message ?? 'Not an accepted answer. Try another.');
+        setRejection({
+          status: res.verdict === 'ambiguous' ? 'ambiguous' : res.verdict === 'unverifiable' ? 'unverifiable' : 'incorrect',
+          message: res.message ?? 'That answer did not score. Try another.',
+          verification: res.verification,
+        });
         setAttempts((count) => count + 1);
         playSound('error');
-        setPhase('playing');
-        inputRef.current?.focus();
+        setPhase('result');
         return;
       }
 
-      // The answer is valid: the rarity goal animation plays now. The score and
-      // the next question wait until the celebration finishes (finishGoal).
-      const goal = res.lastGoal;
-      setFeedback(goal);
-      setPending({
-        goal,
-        score: res.score ?? score + goal.points,
+      setResult({
+        goal: res.lastGoal,
+        verification: res.verification,
+        score: res.score ?? score + res.lastGoal.points,
         complete: Boolean(res.complete),
         summary: res.summary,
       });
       setInput('');
       setAttempts(0);
       setMissed(false);
+      setCheckingAnswer('');
       playSound('goal');
+      // Play the goal on the spot, then show the check result.
       setPhase('goal');
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'The answer did not send. Try again.';
@@ -125,8 +162,12 @@ export default function Play() {
     setDeadline(Date.now() + ROUND_MS);
     setLeft(ROUND_MS);
     setInput('');
+    setRejection(null);
+    setError('');
     setPhase('playing');
   }, []);
+
+  const showGoalResult = useCallback(() => setPhase('result'), []);
 
   /** The clock ran out: the question is logged as a miss and the next one starts. */
   const skipRound = useCallback(async () => {
@@ -138,33 +179,19 @@ export default function Play() {
       const res = await api.post<AnswerResponse>(`/game/${game.gameId}/skip`, {
         questionId: question.id,
       });
-      setScore(res.score ?? score);
-      setGoals((list) => [
-        ...list,
-        {
-          questionId: question.id,
-          questionPrompt: question.prompt ?? '',
-          answer: 'No answer',
-          goalId: 'tap-in',
-          goalName: 'No goal',
-          points: 0,
-          tier: 1,
-          rarityLabel: 'Missed',
-          missed: true,
-        },
-      ]);
-      if (res.complete && res.summary) {
-        navigate(`/results/${game.gameId}`, { state: { summary: res.summary } });
-        return;
-      }
-      setMissed(true);
-      advance();
+      setPendingMiss({
+        score: res.score ?? score,
+        complete: Boolean(res.complete),
+        summary: res.summary,
+        questionId: question.id,
+        questionPrompt: question.prompt ?? '',
+      });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'The clock could not be stopped.');
       setDeadline(Date.now() + 5000);
       setPhase('playing');
     }
-  }, [game, question, phase, score, navigate, advance]);
+  }, [game, question, phase, score]);
 
   useEffect(() => {
     skipRef.current = () => {
@@ -172,7 +199,7 @@ export default function Play() {
     };
   }, [skipRound]);
 
-  /* 20-second countdown. It only runs while an answer can be typed. */
+  /* 20-second countdown. It pauses while an answer is checked. */
   useEffect(() => {
     if (deadline === null || phase !== 'playing') return;
     let timer = 0;
@@ -189,12 +216,12 @@ export default function Play() {
     return () => window.clearTimeout(timer);
   }, [deadline, phase]);
 
-  /** Called when the goal animation ends: bank the points, then move on. */
-  const finishGoal = useCallback(() => {
-    if (!pending) return;
-    const finished = pending;
-    setPending(null);
-    setFeedback(null);
+  /** The result was read: bank it locally, then move on or go to full time. */
+  const finishResult = useCallback(() => {
+    if (!result) return;
+    const finished = result;
+    setResult(null);
+    setRejection(null);
     setMissed(false);
     setGoals((list) => [...list, finished.goal]);
     setScore(finished.score);
@@ -203,9 +230,43 @@ export default function Play() {
       return;
     }
     advance();
-  }, [pending, game?.gameId, navigate]);
+  }, [result, game?.gameId, navigate, advance]);
+
+  const retryAnswer = useCallback(() => {
+    setRejection(null);
+    setPhase('playing');
+    inputRef.current?.focus();
+  }, []);
+
+  const finishMiss = useCallback(() => {
+    if (!pendingMiss) return;
+    const finished = pendingMiss;
+    setPendingMiss(null);
+    setMissed(false);
+    setScore(finished.score);
+    setGoals((list) => [
+      ...list,
+      {
+        questionId: finished.questionId,
+        questionPrompt: finished.questionPrompt,
+        answer: 'No answer',
+        goalId: 'tap-in',
+        goalName: 'No goal',
+        points: 0,
+        tier: 1,
+        rarityLabel: 'Missed',
+        missed: true,
+      },
+    ]);
+    if (finished.complete && finished.summary) {
+      navigate(`/results/${game?.gameId}`, { state: { summary: finished.summary } });
+      return;
+    }
+    advance();
+  }, [pendingMiss, game?.gameId, navigate, advance]);
 
   const progress = useMemo(() => (index / total) * 100, [index, total]);
+  const busy = phase !== 'playing';
 
   if (loading) return <Spinner label="Loading your account" />;
 
@@ -242,8 +303,8 @@ export default function Play() {
               <Chip color="turf">Matchday</Chip>
               <h1 className="mt-3 text-3xl sm:text-4xl">Seven questions.<br />One score.</h1>
               <p className="mt-3 text-sm leading-relaxed text-zinc-300">
-                Each answer is matched to a rarity, and the rarity picks your goal. Every goal
-                plays out on the pitch before the next question.
+                Every answer is checked against live sources. The rarer your answer, the better the
+                goal you earn. All seven goals play out together at full time.
               </p>
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <Button size="lg" onClick={start} disabled={phase === 'loading'}>
@@ -352,7 +413,7 @@ export default function Play() {
               <p className="label mb-3">{question?.category}</p>
               <h1 className="font-mono text-xl leading-snug text-white sm:text-2xl">{question?.prompt}</h1>
               <p className="mt-2 text-[11px] text-zinc-500">
-                {question?.answerCount} accepted answers in this question’s key. Rarity decides your goal.
+                {question?.answerCount} known answers. Live search can confirm more. Rarity decides your goal.
               </p>
 
               <form
@@ -375,24 +436,18 @@ export default function Play() {
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    disabled={phase !== 'playing'}
+                    disabled={busy}
                     className="w-full rounded border-2 border-ink-500 bg-ink-950/70 px-3 py-3 text-base text-white placeholder:text-zinc-600 focus:border-turf-500 focus:outline-none disabled:opacity-60"
                   />
-                  <Button type="submit" size="md" className="sm:w-36" disabled={phase !== 'playing'}>
-                    {phase === 'sending' ? 'Checking' : 'Submit'}
+                  <Button type="submit" size="md" className="sm:w-36" disabled={busy}>
+                    {phase === 'verifying' ? 'Checking' : 'Submit'}
                   </Button>
                 </div>
-                {phase === 'timeout' && <p className="mt-3 text-sm text-zinc-400">Time. Next question…</p>}
-                {error && (
-                  <div className="mt-3">
-                    <ErrorNote>{error}</ErrorNote>
-                    {attempts >= 2 && (
-                      <p className="mt-2 text-[11px] text-zinc-500">
-                        Tip: use the full common name, like “Cristiano Ronaldo”. Surnames count too.
-                      </p>
-                    )}
-                  </div>
+                {phase === 'verifying' && (
+                  <p className="mt-3 text-sm text-turf-300">Verifying answer…</p>
                 )}
+                {phase === 'timeout' && <p className="mt-3 text-sm text-zinc-400">Time. Next question…</p>}
+                {error && <div className="mt-3"><ErrorNote>{error}</ErrorNote></div>}
               </form>
             </Panel>
 
@@ -408,21 +463,35 @@ export default function Play() {
           {/* side panel */}
           <aside className="space-y-3">
             <Panel className="overflow-hidden">
-              <div className="relative min-h-[180px]">
+              <div className="relative min-h-[230px] p-3">
                 <div className="absolute inset-0 bg-gradient-to-b from-turf-800/30 to-ink-900" />
-                {phase === 'goal' && feedback ? (
-                  <GoalAnimation
-                    goal={feedback}
-                    player={player}
-                    totalScore={pending?.score ?? score}
-                    onDone={finishGoal}
-                    inline
-                  />
-                ) : (
-                  <KickUps player={player} size="scene" />
-                )}
+                <div className="relative">
+                  {phase === 'verifying' ? (
+                    <Verifying answer={checkingAnswer} />
+                  ) : phase === 'result' && result ? (
+                    <AnswerResult
+                      result={result.goal}
+                      verification={result.verification}
+                      score={result.score}
+                      answered={goals.length + 1}
+                      total={total}
+                      onNext={finishResult}
+                    />
+                  ) : phase === 'result' && rejection ? (
+                    <AnswerRejected
+                      status={rejection.status}
+                      message={rejection.message}
+                      verification={rejection.verification}
+                      onRetry={retryAnswer}
+                    />
+                  ) : phase === 'timeout' && pendingMiss ? (
+                    <MissAnimation player={player} onDone={finishMiss} inline />
+                  ) : (
+                    <KickUps player={player} size="scene" />
+                  )}
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-2 border-t border-ink-700 px-3 py-2">
+              <div className="relative flex items-center justify-between gap-2 border-t border-ink-700 px-3 py-2">
                 <div className="min-w-0">
                   <p className="text-[9px] uppercase tracking-[0.2em] text-zinc-500">Playing as</p>
                   <p className="truncate text-sm font-bold text-white">{player.name}</p>
@@ -451,6 +520,11 @@ export default function Play() {
                   ))}
                 </ul>
               )}
+              {attempts > 0 && (
+                <p className="mt-2 text-[10px] text-zinc-500">
+                  {attempts} rejected {attempts === 1 ? 'answer' : 'answers'} this round.
+                </p>
+              )}
             </Panel>
 
             <Link
@@ -463,6 +537,14 @@ export default function Play() {
         </div>
       </div>
 
+      {phase === 'goal' && result && (
+        <GoalAnimation
+          goal={result.goal}
+          player={player}
+          totalScore={result.score}
+          onDone={showGoalResult}
+        />
+      )}
     </div>
   );
 }

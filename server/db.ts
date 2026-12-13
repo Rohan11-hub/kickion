@@ -57,6 +57,33 @@ db.exec(`
     seen_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, question_id)
   );
+
+  -- Cached answer checks (correct and incorrect only).
+  CREATE TABLE IF NOT EXISTS answer_verifications (
+    question_id TEXT NOT NULL,
+    answer_key TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (question_id, answer_key)
+  );
+
+  -- Question-specific rarity dataset for answers confirmed by live search.
+  CREATE TABLE IF NOT EXISTS answer_rarity (
+    question_id TEXT NOT NULL,
+    answer_key TEXT NOT NULL,
+    tier INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (question_id, answer_key)
+  );
+
+  CREATE TABLE IF NOT EXISTS verification_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT,
+    created_at INTEGER NOT NULL
+  );
 `);
 
 /** Signing secret for session cookies. Generated once and stored on disk. */

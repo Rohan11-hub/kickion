@@ -1,15 +1,22 @@
 /**
- * 3-2-1 checks.
+ * 3-2-1 (club vs country) checks.
  *
- *   npx tsx scripts/pair-check.ts                      # content only
- *   npx tsx scripts/pair-check.ts http://localhost:3000 # content + live game
+ *   npx tsx scripts/pair-check.ts                       # content only
+ *   npx tsx scripts/pair-check.ts http://localhost:3000 # content + live run
  *
- * The live pass plays a full seven-round game: six correct answers and one
- * timed-out round, then checks the score, the summary and a replay.
+ * The live pass plays a run: several correct answers, a duplicate answer, a
+ * timeout, then a replay.
  */
-import { PAIRS, pairById, checkPairAnswer, validatePairs, PAIR_CLUBS } from '../server/content/pairs/index';
+import {
+  ROUNDS,
+  checkRoundAnswer,
+  roundById,
+  validateRounds,
+} from '../server/content/pairs/index';
+import { PAIR_CLUBS } from '../server/content/pairs/clubs';
+import { NATIONAL_TEAMS } from '../server/content/pairs/countries';
 import { goalByTier } from '../shared/catalog';
-import type { PairAnswerResponse, PairStartResponse } from '../shared/types';
+import type { RunAnswerResponse, RunStartResponse } from '../shared/types';
 
 let failures = 0;
 const fail = (message: string) => {
@@ -19,59 +26,48 @@ const fail = (message: string) => {
 
 /* ------------------------------ content ------------------------------ */
 
-const problems = validatePairs();
-if (problems.length) {
-  for (const problem of problems) fail(problem);
-}
+for (const problem of validateRounds()) fail(problem);
 
-if (PAIRS.length < 30) fail(`only ${PAIRS.length} playable pairs`);
 if (PAIR_CLUBS.length !== 15) fail(`expected 15 clubs, got ${PAIR_CLUBS.length}`);
+if (NATIONAL_TEAMS.length !== 10) fail(`expected 10 countries, got ${NATIONAL_TEAMS.length}`);
+if (ROUNDS.length < 30) fail(`only ${ROUNDS.length} playable club + country rounds`);
 
-const answerFor = (pairId: string, name: string) => {
-  const pair = pairById(pairId);
-  if (!pair) {
-    fail(`pair ${pairId} missing`);
+const expectRound = (id: string, names: string[]) => {
+  const round = roundById(id);
+  if (!round) {
+    fail(`round ${id} is missing`);
     return;
   }
-  const check = checkPairAnswer(pair, name);
-  if (check.status !== 'correct') fail(`"${name}" not accepted for ${pairId} (${check.status})`);
-};
-
-const expectPair = (pairId: string, names: string[]) => {
-  const pair = pairById(pairId);
-  if (!pair) {
-    fail(`pair ${pairId} missing`);
-    return;
-  }
+  if (round.answers.length < 3) fail(`${id} has only ${round.answers.length} answers`);
   for (const name of names) {
-    const key = pair.answers.find((answer) => answer.value === name);
-    if (!key) fail(`${pairId} does not list ${name}`);
+    const key = round.answers.find((answer) => answer.value === name);
+    if (!key) fail(`${id} does not list ${name}`);
   }
 };
 
-// The pair from the brief: Manchester United and Barcelona.
-expectPair('barcelona+man-united', ['Marcus Rashford', 'Gerard Piqué', 'Alexis Sánchez']);
-answerFor('barcelona+man-united', 'Rashford');
-answerFor('barcelona+man-united', 'pique');
-answerFor('barcelona+man-united', 'PIQUÉ');
-answerFor('barcelona+man-united', '  Gerard   Pique ');
+// The combinations named in the brief.
+expectRound('barcelona--brazil', ['Neymar', 'Rivaldo', 'Ronaldinho']);
+expectRound('real-madrid--portugal', ['Cristiano Ronaldo', 'Pepe', 'Luís Figo']);
+expectRound('man-united--france', ['Éric Cantona', 'Patrice Evra', 'Paul Pogba']);
+expectRound('bayern--germany', ['Manuel Neuer', 'Thomas Müller', 'Toni Kroos']);
+expectRound('dortmund--belgium', ['Axel Witsel', 'Thorgan Hazard', 'Julien Duranville']);
+expectRound('juventus--argentina', ['Carlos Tevez', 'Gonzalo Higuaín', 'Paulo Dybala']);
 
-// Other headline pairs.
-expectPair('barcelona+psg', ['Lionel Messi', 'Neymar']);
-expectPair('real-madrid+juventus', ['Cristiano Ronaldo', 'Zinedine Zidane']);
-expectPair('ac-milan+juventus', ['Andrea Pirlo', 'Filippo Inzaghi']);
-answerFor('ac-milan+juventus', 'Pirlo');
-answerFor('barcelona+psg', 'messi');
-answerFor('real-madrid+man-united', 'cristiano ronaldo');
-
-// Name known to the pool but wrong for this pair -> unrecognised.
-const manUtdBarca = pairById('barcelona+man-united')!;
-if (checkPairAnswer(manUtdBarca, 'Sergio Ramos').status !== 'unrecognised') {
+const barcaBrazil = roundById('barcelona--brazil')!;
+if (checkRoundAnswer(barcaBrazil, 'neymar').status !== 'correct') fail('neymar should count for Barcelona + Brazil');
+if (checkRoundAnswer(barcaBrazil, 'NEYMAR JR').status !== 'correct') fail('name variants should count');
+if (checkRoundAnswer(barcaBrazil, 'Lionel Messi').status === 'correct') fail('Messi must not count for Brazil');
+if (checkRoundAnswer(barcaBrazil, 'zzzz qqqq').status !== 'incorrect') fail('junk should be incorrect');
+if (checkRoundAnswer(barcaBrazil, 'Harry Kane').status !== 'unrecognised') {
   fail('a known footballer outside the key should be unrecognised');
 }
-if (checkPairAnswer(manUtdBarca, 'zzzz qqqq').status !== 'incorrect') {
-  fail('an unknown name should be incorrect');
-}
+
+const sizes = ROUNDS.map((round) => round.answers.length);
+const usedClubs = new Set(ROUNDS.map((round) => round.club.id));
+const usedCountries = new Set(ROUNDS.map((round) => round.country.id));
+console.log(
+  `Content passed: ${ROUNDS.length} rounds, ${usedClubs.size}/15 clubs, ${usedCountries.size}/10 countries, ${Math.min(...sizes)}-${Math.max(...sizes)} known answers per round.`,
+);
 
 // Rarity must still map to the fixed goal ladder.
 const ladder = [
@@ -88,13 +84,7 @@ for (const [tier, id, points] of ladder) {
   if (goal.id !== id || goal.points !== points) fail(`tier ${tier} gave ${goal.id} ${goal.points}`);
 }
 
-const sizes = PAIRS.map((pair) => pair.answers.length);
-const usedClubs = new Set(PAIRS.flatMap((pair) => [pair.clubA.id, pair.clubB.id]));
-console.log(
-  `Content passed: ${usedClubs.size}/${PAIR_CLUBS.length} clubs in ${PAIRS.length} pairs, ${Math.min(...sizes)}-${Math.max(...sizes)} answers per pair.`,
-);
-
-/* ------------------------------ live game ------------------------------ */
+/* ------------------------------ live run ----------------------------- */
 
 const base = (process.argv[2] ?? '').replace(/\/$/, '');
 let cookie = '';
@@ -117,84 +107,89 @@ async function call<T>(path: string, body?: unknown): Promise<{ status: number; 
 async function live() {
   const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const signup = await call<{ user: unknown }>('/auth/signup', {
-    username: `pair_${stamp}`,
-    email: `pair_${stamp}@example.com`,
+    username: `run_${stamp}`,
+    email: `run_${stamp}@example.com`,
     password: 'kickion-test-123',
   });
   if (signup.status !== 200 && signup.status !== 201) return fail(`signup ${signup.status}`);
 
-  const start = await call<PairStartResponse>('/321/start', {});
+  const start = await call<RunStartResponse>('/321/start', {});
   if (start.status !== 200) return fail(`321/start ${start.status}`);
   const game = start.data;
-  if (game.rounds.length !== 7) fail(`expected 7 rounds, got ${game.rounds.length}`);
   if (game.seconds !== 20) fail(`expected 20 seconds, got ${game.seconds}`);
+  if (game.streak !== 0 || game.score !== 0) fail('a new run must start at 0');
+  if (!game.round?.club?.id || !game.round?.country?.id) fail('start did not return a club + country round');
 
+  let round = game.round;
   let expected = 0;
-  for (let index = 0; index < game.rounds.length; index += 1) {
-    const round = game.rounds[index];
-    const pair = pairById(round.pairId);
-    if (!pair) {
-      fail(`round ${index} has unknown pair ${round.pairId}`);
-      continue;
-    }
-    if (round.clubA.id === round.clubB.id) fail(`round ${index} pairs a club with itself`);
+  const seen = new Set<string>([round.roundId]);
 
-    // One timed-out round in the middle.
-    if (index === 2) {
-      const skip = await call<PairAnswerResponse>(`/321/${game.gameId}/skip`, {
-        questionId: round.pairId,
-      });
-      if (skip.status !== 200 || !skip.data.skipped) fail(`skip ${index} failed (${skip.status})`);
-      if (skip.data.score !== expected) fail(`score after skip ${skip.data.score}, expected ${expected}`);
-      if (skip.data.complete) fail('game completed on a skip with rounds left');
-      continue;
-    }
-
-    const entry = pair.answers[0];
-    const wrong = await call<PairAnswerResponse>(`/321/${game.gameId}/answer`, {
-      questionId: round.pairId,
-      answer: 'zzzz qqqq',
+  // Five correct answers in a row.
+  for (let index = 0; index < 5; index += 1) {
+    const current = roundById(round.roundId)!;
+    const answer = current.answers[0].value;
+    const res = await call<RunAnswerResponse>(`/321/${game.gameId}/answer`, {
+      roundId: round.roundId,
+      answer,
     });
-    if (wrong.data.accepted) fail(`junk answer accepted in round ${index}`);
-    if (wrong.data.verdict !== 'incorrect') fail(`junk verdict ${wrong.data.verdict}`);
-
-    const res = await call<PairAnswerResponse>(`/321/${game.gameId}/answer`, {
-      questionId: round.pairId,
-      answer: entry.value,
-    });
-    if (res.status !== 200 || !res.data.accepted || !res.data.lastGoal) {
-      fail(`round ${index}: "${entry.value}" rejected (${res.status})`);
-      continue;
+    if (res.status !== 200 || !res.data.accepted || !res.data.goal) {
+      fail(`round ${index}: "${answer}" rejected (${res.status})`);
+      return;
     }
-    expected += goalByTier(entry.rarity).points;
+    expected += res.data.goal.points;
     if (res.data.score !== expected) fail(`score ${res.data.score}, expected ${expected}`);
-    if (index < 6 && res.data.complete) fail(`game completed at round ${index}`);
-
-    if (index === 6) {
-      if (!res.data.complete || !res.data.summary) fail('final round did not finish the game');
-      else {
-        const summary = res.data.summary;
-        if (summary.score !== expected) fail(`summary score ${summary.score}, expected ${expected}`);
-        if (summary.goals.length !== 7) fail(`summary has ${summary.goals.length} rounds`);
-        if (summary.goals.filter((goal) => goal.missed).length !== 1) fail('summary missed count is not 1');
-        if (summary.newBalance !== expected) fail(`balance ${summary.newBalance}, expected ${expected}`);
-      }
+    if (res.data.streak !== index + 1) fail(`streak ${res.data.streak}, expected ${index + 1}`);
+    if (res.data.runOver) fail('run ended on a correct answer');
+    if (!res.data.nextRound) {
+      fail('correct answer did not return the next round');
+      return;
     }
+    if (seen.has(res.data.nextRound.roundId)) fail(`round ${res.data.nextRound.roundId} repeated in one run`);
+    seen.add(res.data.nextRound.roundId);
+    round = res.data.nextRound;
   }
 
-  if (expected <= 0) fail(`game score ${expected} is not positive`);
+  // The same name twice must not count.
+  const usedName = roundById(game.round.roundId)!.answers[0].value;
+  const duplicate = await call<RunAnswerResponse>(`/321/${game.gameId}/answer`, {
+    roundId: round.roundId,
+    answer: usedName,
+  });
+  if (duplicate.data.accepted) fail('a repeated name was accepted');
+  if (duplicate.data.runOver) fail('a duplicate answer ended the run');
+  if (duplicate.data.streak !== 5) fail(`duplicate changed the streak to ${duplicate.data.streak}`);
 
-  const again = await call<PairAnswerResponse>(`/321/${game.gameId}/answer`, {
-    questionId: game.rounds[6].pairId,
+  // A wrong answer ends the run when the checker can prove it wrong.
+  const wrong = await call<RunAnswerResponse>(`/321/${game.gameId}/answer`, {
+    roundId: round.roundId,
+    answer: 'zzzz qqqq',
+  });
+  if (wrong.data.accepted) fail('junk answer accepted');
+  if (wrong.data.verification?.status === 'INCORRECT' && !wrong.data.runOver) {
+    fail('an INCORRECT answer did not end the run');
+  }
+
+  // Timeout ends the run.
+  const skip = await call<RunAnswerResponse>(`/321/${game.gameId}/skip`, { roundId: round.roundId });
+  if (skip.status !== 200) fail(`skip ${skip.status}`);
+  if (!skip.data.runOver) fail('timeout did not end the run');
+  if (skip.data.score !== expected) fail(`timeout changed the score to ${skip.data.score}`);
+  if (skip.data.summary && skip.data.summary.score !== expected) fail('summary score does not match');
+
+  // The finished run cannot be answered again.
+  const late = await call<RunAnswerResponse>(`/321/${game.gameId}/answer`, {
+    roundId: round.roundId,
     answer: 'Lionel Messi',
   });
-  if (again.status !== 409) fail(`finished game answer returned ${again.status}, expected 409`);
+  if (late.status !== 409) fail(`finished run answer returned ${late.status}, expected 409`);
 
-  const replay = await call<PairStartResponse>('/321/start', {});
+  // A fresh run starts clean and gets a different first combination.
+  const replay = await call<RunStartResponse>('/321/start', {});
   if (replay.status !== 200) fail(`replay start ${replay.status}`);
   if (replay.data.gameId === game.gameId) fail('replay reused the old game id');
+  if (replay.data.streak !== 0 || replay.data.score !== 0) fail('replay did not start at 0');
 
-  console.log(`Live game passed: 7 rounds, 6 goals + 1 miss, ${expected} points, replay works.`);
+  console.log(`Live run passed: 5 correct, duplicate blocked, timeout ended the run, ${expected} points, replay works.`);
 }
 
 async function main() {

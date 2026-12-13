@@ -4,6 +4,7 @@ import { GOALS, activePlayerDef, goalByTier } from '../../shared/catalog';
 import type { GameSummary } from '../../shared/types';
 import { LinkButton, Panel, Points, Spinner, Button, Chip, ErrorNote } from '../components/ui';
 import GoalBadge from '../components/GoalBadge';
+import GoalAnimation from '../components/GoalAnimation';
 import GoalScene from '../components/GoalScene';
 import { useAuth } from '../state/AuthContext';
 import { api, ApiError } from '../lib/api';
@@ -92,6 +93,23 @@ export default function Results() {
   const shownScore = useCountUp(summary?.score ?? 0);
   const player = activePlayerDef(user?.activePlayer);
 
+  /* Full-time celebration: every goal from this game plays in order. The
+     individual answers no longer show a celebration, so this is the payoff. */
+  const scored = useMemo(() => summary?.goals.filter((goal) => !goal.missed) ?? [], [summary]);
+  const [reelStep, setReelStep] = useState(0);
+  const [reelOn, setReelOn] = useState(true);
+  const reel = reelOn ? scored[reelStep] : undefined;
+  const reelTotal = scored
+    .slice(0, reelStep + 1)
+    .reduce((sum, goal) => sum + goal.points, 0);
+
+  useEffect(() => {
+    // Wait for the summary: before it loads the goal list is empty, and that
+    // must not switch the celebration off.
+    if (!summary) return;
+    if (reelOn && reelStep >= scored.length) setReelOn(false);
+  }, [summary, reelOn, reelStep, scored.length]);
+
   useEffect(() => {
     if (summary) playSound('goal');
   }, [summary]);
@@ -143,7 +161,40 @@ export default function Results() {
             <span className="pb-2 text-xs uppercase tracking-[0.2em] text-zinc-500">points</span>
           </div>
 
-          <GoalScene goalId={celebration.id} />
+          {reel ? (
+            <div className="relative mx-auto mt-4 aspect-video w-full max-w-2xl overflow-hidden rounded-lg border border-ink-600">
+              <GoalAnimation
+                goal={reel}
+                player={player}
+                totalScore={reelTotal}
+                onDone={() => setReelStep((step) => step + 1)}
+                inline
+              />
+              <button
+                type="button"
+                onClick={() => setReelOn(false)}
+                className="absolute right-2 top-2 z-30 rounded border border-white/20 bg-black/50 px-2 py-1 text-[10px] uppercase tracking-wider text-white/70 hover:text-white"
+              >
+                Skip {reelStep + 1}/{scored.length}
+              </button>
+            </div>
+          ) : (
+            <div className="relative flex flex-col items-center gap-2">
+              <GoalScene goalId={celebration.id} />
+              {scored.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReelStep(0);
+                    setReelOn(true);
+                  }}
+                  className="text-[10px] uppercase tracking-[0.18em] text-gold-400 hover:text-gold-500"
+                >
+                  Watch the {scored.length} goals again
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="relative mx-auto mt-5 w-full max-w-md">
             <div className="relative overflow-hidden rounded-lg border border-ink-600 bg-ink-900/80 p-4">
@@ -198,6 +249,19 @@ export default function Results() {
                       {goal.answer}
                     </p>
                     <p className="truncate text-[11px] text-zinc-500">{goal.questionPrompt}</p>
+                    {goal.sources && goal.sources.length > 0 && (
+                      <a
+                        href={goal.sources[0].url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="truncate text-[10px] text-sky-300 underline decoration-sky-300/40 hover:text-sky-200"
+                      >
+                        {goal.sources[0].title || goal.sources[0].url}
+                      </a>
+                    )}
+                    {!goal.missed && goal.checkedBy === 'dataset' && (
+                      <p className="text-[10px] text-zinc-600">Checked against the answer dataset</p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     {goal.missed ? (

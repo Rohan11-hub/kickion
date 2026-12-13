@@ -37,7 +37,6 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
       <Footer />
